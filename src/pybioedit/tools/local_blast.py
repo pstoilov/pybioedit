@@ -1,0 +1,273 @@
+"""Local NCBI BLAST+ wrapper (makeblastdb + blastn/blastp/blastx) mapping hits to annotations."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import threading
+import xml.etree.ElementTree as ET
+
+from ..constants import ANNOTATION_COLOR_PALETTE
+from ..io.alignment_io import format_fasta
+from ..models import SequenceAnnotation, SequenceRecord
+from .base import (
+    BaseLocalTool,
+    ProgressCallback,
+    ToolJobResult,
+    ToolJobSpec,
+    run_cancellable_subprocess,
+)
+from .registry import find_tool_executable
+
+
+def parse_blast_xml_hits(
+    xml_text: str,
+    max_evalue: float = 1e-3,
+    min_identity_pct: float = 0.0,
+) -> tuple[dict[str, list[SequenceAnnotation]], list[tuple]]:
+    annotations_by_query: dict[str, list[SequenceAnnotation]] = {}
+    rows: list[tuple] = []
+
+    if not xml_text or not xml_text.strip():
+        return annotations_by_query, rows
+
+    root = ET.fromstring(xml_text)
+    color_idx = 0
+
+    for iteration in root.findall(".//Iteration"):
+        query_def = (iteration.findtext("Iteration_query-def") or "Query").strip()
+        query_name = query_def.split()[0] if query_def else "Query"
+        ann_list = annotations_by_query.setdefault(query_name, [])
+
+        for hit in iteration.findall("./Iteration_hits/Hit"):
+            hit_id = (hit.findtext("Hit_id") or "").strip()
+            hit_def = (hit.findtext("Hit_def") or hit_id or "Hit").strip()
+            hit_acc = (hit.findtext("Hit_accession") or hit_id or "Hit").strip()
+            short_title = hit_def.split()[0] if hit_def else hit_acc
+
+            for hsp in hit.findall("./Hit_hsps/Hsp"):
+                try:
+                    evalue = float(hsp.findtext("Hsp_evalue") or "1.0")
+                    bit_score = float(hsp.findtext("Hsp_bit-score") or "0.0")
+                    q_from = int(hsp.findtext("Hsp_query-from") or "0")
+                    q_to = int(hsp.findtext("Hsp_query-to") or "0")
+                    h_from = int(hsp.findtext("Hsp_hit-from") or "0")
+                    h_to = int(hsp.findtext("Hsp_hit-to") or "0")
+                    identity = int(hsp.findtext("Hsp_identity") or "0")
+                    align_len = max(1, int(hsp.findtext("Hsp_align-len") or "1"))
+                    q_frame = int(hsp.findtext("Hsp_query-frame") or "1")
+                except ValueError:
+                    continue
+
+                pct_id = (identity / float(align_len)) * 100.0
+                if evalue > max_evalue or pct_id < min_identity_pct:
+                    continue
+
+                s_1 = min(q_from, q_to)
+                e_1 = max(q_from, q_to)
+                if s_1 < 1 or e_1 < s_1:
+                    continue
+
+                strand = "-" if (q_from > q_to or q_frame < 0) else "+"
+                color = ANNOTATION_COLOR_PALETTE[color_idx % len(ANNOTATION_COLOR_PALETTE)]
+                color_idx += 1
+
+                note_txt = (
+                    f"Subject: {hit_def} ({h_from}..{h_to}) | "
+                    f"Identity: {pct_id:.1f}% ({identity}/{align_len}) | "
+                    f"E-value: {evalue:.2e} | Bit-score: {bit_score:.1f}"
+                )
+                ann_list.append(
+                    SequenceAnnotation(
+                        label=short_title[:12],
+                        name=short_title,
+                        start=s_1,
+                        end=e_1,
+                        category="BLAST Hit",
+                        color=color,
+                        notes=note_txt,
+                        strand=strand,
+                        segments=[(s_1, e_1)],
+                    )
+                )
+                rows.append(
+                    (
+                        query_name,
+                        short_title,
+                        f"{s_1}..{e_1}",
+                        strand,
+                        f"{pct_id:.1f}%",
+                        align_len,
+                        f"{evalue:.2e}",
+                        f"{bit_score:.1f}",
+                        hit_def[:80],
+                    )
+                )
+
+    return annotations_by_query, rows
+
+
+class LocalBlastTool(BaseLocalTool):
+    """Local BLAST+ plugin supporting both pre-built BLAST databases and peer-sequence queries."""
+
+    tool_id = "blastn"
+    display_name = "Local BLAST+"
+    binary_names = ("blastn", "blastn.exe")
+
+    def execute_in_workdir(
+        self,
+        spec: ToolJobSpec,
+        executable: str,
+        workdir: Path,
+        cancel_event: threading.Event | None = None,
+        progress_cb: ProgressCallback | None = None,
+    ) -> ToolJobResult:
+        if not spec.records:
+            raise ValueError("At least one query sequence is required for BLAST.")
+
+        program = str(spec.params.get("program") or "blastn").strip().lower()
+        if program not in ("blastn", "blastp", "blastx", "tblastn", "tblastx"):
+            program = "blastn"
+
+        blast_exe = executable
+        if program != "blastn" and not spec.params.get("executable_override"):
+            alt = find_tool_executable(program)
+            if alt:
+                blast_exe = alt
+            else:
+                sibling = Path(executable).with_name(
+                    f"{program}.exe" if os.name == "nt" else program
+                )
+                if sibling.is_file():
+                    blast_exe = str(sibling)
+
+        exe_dir = os.path.dirname(str(Path(blast_exe).resolve())) or None
+        evalue = float(spec.params.get("evalue", 1e-3))
+        min_id = float(spec.params.get("min_identity", 0.0))
+        max_hits = int(spec.params.get("max_target_seqs", 25))
+        db_path = str(spec.params.get("db_path") or "").strip()
+
+        q_idx = max(0, min(len(spec.records) - 1, spec.target_record_index))
+        query_recs = (
+            [spec.records[q_idx]]
+            if spec.params.get("query_selected_only", True)
+            else list(spec.records)
+        )
+        ungapped_queries = [
+            SequenceRecord.from_str(r.name, r.ungapped_sequence_str, r.description)
+            for r in query_recs
+            if r.ungapped_length > 0
+        ]
+        if not ungapped_queries:
+            raise ValueError("Selected query sequence is empty.")
+
+        query_fa = workdir / "query.fasta"
+        query_fa.write_text(format_fasta(ungapped_queries), encoding="utf-8")
+        out_xml = workdir / "blast_out.xml"
+
+        if not db_path:
+            subject_recs = [
+                r for idx, r in enumerate(spec.records)
+                if idx != q_idx and r.ungapped_length > 0
+            ]
+            if not subject_recs:
+                subject_recs = [r for r in spec.records if r.ungapped_length > 0]
+            if not subject_recs:
+                raise ValueError("No subject sequences or external BLAST database provided.")
+
+            subj_fa = workdir / "subject.fasta"
+            subj_fa.write_text(
+                format_fasta(
+                    [
+                        SequenceRecord.from_str(r.name, r.ungapped_sequence_str, r.description)
+                        for r in subject_recs
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            db_prefix = workdir / "local_db"
+            dbtype = "prot" if program in ("blastp", "blastx") else "nucl"
+
+            mkdb_exe = str(spec.params.get("makeblastdb_override") or "").strip()
+            if not mkdb_exe:
+                mkdb_exe = find_tool_executable("makeblastdb") or ""
+            if not mkdb_exe:
+                sib_mkdb = Path(blast_exe).with_name(
+                    "makeblastdb.exe" if os.name == "nt" else "makeblastdb"
+                )
+                if sib_mkdb.is_file():
+                    mkdb_exe = str(sib_mkdb)
+            if not mkdb_exe:
+                raise FileNotFoundError(
+                    "makeblastdb executable not found. Provide an existing BLAST database path "
+                    "or configure makeblastdb in Preferences."
+                )
+
+            if progress_cb is not None:
+                progress_cb("Building temporary BLAST database...")
+            rc_db, out_db, err_db = run_cancellable_subprocess(
+                [
+                    mkdb_exe,
+                    "-in",
+                    str(subj_fa),
+                    "-dbtype",
+                    dbtype,
+                    "-out",
+                    str(db_prefix),
+                ],
+                cwd=exe_dir,
+                cancel_event=cancel_event,
+            )
+            if rc_db != 0:
+                detail = (err_db or out_db or "").strip()
+                raise RuntimeError(f"makeblastdb failed (exit code {rc_db}).\n{detail}".strip())
+            db_path = str(db_prefix)
+
+        if progress_cb is not None:
+            progress_cb(f"Running {program}...")
+
+        cmd = [
+            blast_exe,
+            "-query",
+            str(query_fa),
+            "-db",
+            db_path,
+            "-out",
+            str(out_xml),
+            "-outfmt",
+            "5",
+            "-evalue",
+            str(evalue),
+            "-max_target_seqs",
+            str(max_hits),
+        ]
+        rc, out, err = run_cancellable_subprocess(cmd, cwd=exe_dir, cancel_event=cancel_event)
+        if rc != 0:
+            detail = (err or out or "").strip()
+            raise RuntimeError(f"{program} failed (exit code {rc}).\n{detail}".strip())
+
+        xml_text = out_xml.read_text(encoding="utf-8", errors="replace") if out_xml.is_file() else out
+        ann_map, rows = parse_blast_xml_hits(
+            xml_text, max_evalue=evalue, min_identity_pct=min_id
+        )
+        total_hits = sum(len(v) for v in ann_map.values())
+        return ToolJobResult(
+            tool_id=self.tool_id,
+            success=True,
+            summary=f"{program} completed: {total_hits} HSP hit(s) mapped.",
+            added_annotations=ann_map,
+            columns=[
+                "Query",
+                "Subject",
+                "Query Span",
+                "Strand",
+                "Identity",
+                "Align Len",
+                "E-value",
+                "Bit Score",
+                "Description",
+            ],
+            tabular_rows=rows,
+            raw_stdout=out,
+            raw_stderr=err,
+        )

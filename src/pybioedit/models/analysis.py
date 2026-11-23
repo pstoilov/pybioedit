@@ -1,0 +1,223 @@
+"""Pure sequence and multiple-alignment analytical algorithms."""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+import math
+
+from ..constants import CODON_TABLE, COMPLEMENT_MAP
+from .sequence import SequenceRecord
+
+
+def compute_consensus(records: list[SequenceRecord]) -> tuple[str, list[float]]:
+    if not records:
+        return "", []
+    n_cols = max(len(r) for r in records)
+    cons_chars: list[str] = []
+    freqs: list[float] = []
+    for c in range(n_cols):
+        residues = [r.seq[c] for r in records if c < len(r) and r.seq[c] not in ("-", ".")]
+        if not residues:
+            cons_chars.append("-")
+            freqs.append(0.0)
+        else:
+            top_res, count = Counter(residues).most_common(1)[0]
+            cons_chars.append(top_res)
+            freqs.append(count / len(records))
+    return "".join(cons_chars), freqs
+
+
+def compute_shannon_entropy(records: list[SequenceRecord]) -> list[float]:
+    if not records:
+        return []
+    n_cols = max(len(r) for r in records)
+    entropies: list[float] = []
+    for c in range(n_cols):
+        counts = Counter(r.seq[c] for r in records if c < len(r))
+        total = sum(counts.values())
+        h = 0.0
+        for cnt in counts.values():
+            p = cnt / total
+            if p > 0:
+                h -= p * math.log2(p)
+        entropies.append(h)
+    return entropies
+
+
+@dataclass
+class OrfResult:
+    """Candidate Open Reading Frame (ORF) detected in six-frame nucleic acid translation."""
+
+    frame_label: str        # "+1", "+2", "+3", "-1", "-2", "-3"
+    strand: str             # "+" or "-"
+    start_pos: int          # 1-based start coordinate on forward strand
+    end_pos: int            # 1-based end coordinate on forward strand
+    nt_length: int          # Nucleotide length of the reading frame
+    aa_length: int          # Amino acid length of the translated protein
+    has_stop: bool          # True if terminated by an in-frame stop codon (TAA/TAG/TGA)
+    nt_seq: str             # 5'->3' nucleic acid sequence of the reading frame
+    aa_seq: str             # Translated amino acid sequence (excluding terminal '*')
+
+
+_STOP_CODONS = frozenset({"TAA", "TAG", "TGA"})
+
+
+def find_six_frame_orfs(
+    seq_str: str,
+    initiation_mode: str = "ATG",
+    custom_start_codon: str = "",
+    min_nt_length: int = 200,
+) -> list[OrfResult]:
+    """Find reading frames across all 6 frames matching initiation criteria and min nt length."""
+    clean_seq = "".join(
+        ch for ch in seq_str.upper() if ch not in ("-", ".", " ", "\t", "\n", "\r")
+    ).replace("U", "T")
+    seq_len = len(clean_seq)
+    if seq_len < 3:
+        return []
+
+    mode = initiation_mode.strip().lower()
+    if mode == "any":
+        target_start: str | None = None
+    elif mode == "other":
+        norm_custom = custom_start_codon.strip().upper().replace("U", "T")
+        if len(norm_custom) != 3:
+            raise ValueError("Custom initiation codon must be exactly 3 nucleotides.")
+        target_start = norm_custom
+    else:
+        target_start = "ATG"
+
+    min_len = max(3, int(min_nt_length))
+    rc_seq = clean_seq.translate(COMPLEMENT_MAP)[::-1]
+    results: list[OrfResult] = []
+
+    for strand, work_seq in (("+", clean_seq), ("-", rc_seq)):
+        for frame in range(3):
+            frame_label = f"{strand}{frame + 1}"
+            if target_start is None:
+                cur_start = frame
+                j = frame
+                while j + 3 <= seq_len:
+                    codon = work_seq[j : j + 3]
+                    if codon in _STOP_CODONS:
+                        end_excl = j + 3
+                        nt_len = end_excl - cur_start
+                        if nt_len >= min_len:
+                            nt_frag = work_seq[cur_start:end_excl]
+                            aa_chars = [
+                                CODON_TABLE.get(work_seq[k : k + 3], "X")
+                                for k in range(cur_start, j, 3)
+                            ]
+                            if strand == "+":
+                                s_1, e_1 = cur_start + 1, end_excl
+                            else:
+                                s_1, e_1 = seq_len - cur_start, seq_len - end_excl + 1
+                            results.append(
+                                OrfResult(
+                                    frame_label=frame_label,
+                                    strand=strand,
+                                    start_pos=s_1,
+                                    end_pos=e_1,
+                                    nt_length=nt_len,
+                                    aa_length=len(aa_chars),
+                                    has_stop=True,
+                                    nt_seq=nt_frag,
+                                    aa_seq="".join(aa_chars),
+                                )
+                            )
+                        cur_start = j + 3
+                    j += 3
+
+                last_end = cur_start + ((seq_len - cur_start) // 3) * 3
+                nt_len = last_end - cur_start
+                if nt_len >= min_len:
+                    nt_frag = work_seq[cur_start:last_end]
+                    aa_chars = [
+                        CODON_TABLE.get(work_seq[k : k + 3], "X")
+                        for k in range(cur_start, last_end, 3)
+                    ]
+                    if strand == "+":
+                        s_1, e_1 = cur_start + 1, last_end
+                    else:
+                        s_1, e_1 = seq_len - cur_start, seq_len - last_end + 1
+                    results.append(
+                        OrfResult(
+                            frame_label=frame_label,
+                            strand=strand,
+                            start_pos=s_1,
+                            end_pos=e_1,
+                            nt_length=nt_len,
+                            aa_length=len(aa_chars),
+                            has_stop=False,
+                            nt_seq=nt_frag,
+                            aa_seq="".join(aa_chars),
+                        )
+                    )
+            else:
+                orf_start: int | None = None
+                j = frame
+                while j + 3 <= seq_len:
+                    codon = work_seq[j : j + 3]
+                    if orf_start is None:
+                        if codon == target_start:
+                            orf_start = j
+                    else:
+                        if codon in _STOP_CODONS:
+                            end_excl = j + 3
+                            nt_len = end_excl - orf_start
+                            if nt_len >= min_len:
+                                nt_frag = work_seq[orf_start:end_excl]
+                                aa_chars = [
+                                    CODON_TABLE.get(work_seq[k : k + 3], "X")
+                                    for k in range(orf_start, j, 3)
+                                ]
+                                if strand == "+":
+                                    s_1, e_1 = orf_start + 1, end_excl
+                                else:
+                                    s_1, e_1 = seq_len - orf_start, seq_len - end_excl + 1
+                                results.append(
+                                    OrfResult(
+                                        frame_label=frame_label,
+                                        strand=strand,
+                                        start_pos=s_1,
+                                        end_pos=e_1,
+                                        nt_length=nt_len,
+                                        aa_length=len(aa_chars),
+                                        has_stop=True,
+                                        nt_seq=nt_frag,
+                                        aa_seq="".join(aa_chars),
+                                    )
+                                )
+                            orf_start = None
+                    j += 3
+
+                if orf_start is not None:
+                    last_end = orf_start + ((seq_len - orf_start) // 3) * 3
+                    nt_len = last_end - orf_start
+                    if nt_len >= min_len:
+                        nt_frag = work_seq[orf_start:last_end]
+                        aa_chars = [
+                            CODON_TABLE.get(work_seq[k : k + 3], "X")
+                            for k in range(orf_start, last_end, 3)
+                        ]
+                        if strand == "+":
+                            s_1, e_1 = orf_start + 1, last_end
+                        else:
+                            s_1, e_1 = seq_len - orf_start, seq_len - last_end + 1
+                        results.append(
+                            OrfResult(
+                                frame_label=frame_label,
+                                strand=strand,
+                                start_pos=s_1,
+                                end_pos=e_1,
+                                nt_length=nt_len,
+                                aa_length=len(aa_chars),
+                                has_stop=False,
+                                nt_seq=nt_frag,
+                                aa_seq="".join(aa_chars),
+                            )
+                        )
+
+    results.sort(key=lambda r: (-r.nt_length, r.frame_label, r.start_pos))
+    return results

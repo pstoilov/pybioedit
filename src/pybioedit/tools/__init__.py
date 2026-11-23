@@ -1,0 +1,75 @@
+"""Unified third-party local CLI and remote web API tool plugins."""
+
+from .aligners import MultipleAlignerTool, find_aligner_executable, get_external_bin_dir, run_cli_aligner
+from .base import (
+    BaseLocalTool,
+    BaseToolPlugin,
+    ProgressCallback,
+    ToolCancelledError,
+    ToolJobResult,
+    ToolJobSpec,
+    run_cancellable_subprocess,
+)
+from .local_blast import LocalBlastTool, parse_blast_xml_hits
+from .plannotate_tool import PlannotateTool
+from .primer3_config import Primer3Config, build_boulder_io
+from .primer3_tool import HAS_PRIMER3_PY, Primer3Tool, extract_primers_from_primer3_dict
+from .registry import ToolRegistry, find_tool_executable
+from .remote import (
+    NcbiBlastOnlineTool,
+    UcscGenomeBrowserTool,
+    parse_qblast_rid_info,
+    parse_qblast_status,
+    parse_ucsc_track_items,
+)
+
+
+def create_default_tool_registry() -> ToolRegistry:
+    """Instantiate a ToolRegistry populated with built-in local CLI and remote API plugins."""
+    reg = ToolRegistry()
+    reg.register(MultipleAlignerTool("mafft", "MAFFT", ("mafft", "mafft.bat", "mafft.exe")))
+    reg.register(MultipleAlignerTool("muscle", "MUSCLE", ("muscle", "muscle.exe")))
+    reg.register(
+        MultipleAlignerTool(
+            "clustalo",
+            "Clustal Omega",
+            ("clustalo", "clustalo.exe", "clustal-omega", "clustal-omega.exe"),
+        )
+    )
+    reg.register(LocalBlastTool())
+    reg.register(Primer3Tool())
+    reg.register(PlannotateTool())
+    reg.register(NcbiBlastOnlineTool())
+    reg.register(UcscGenomeBrowserTool())
+    return reg
+
+
+__all__ = [
+    "BaseLocalTool",
+    "BaseToolPlugin",
+    "HAS_PRIMER3_PY",
+    "LocalBlastTool",
+    "MultipleAlignerTool",
+    "NcbiBlastOnlineTool",
+    "PlannotateTool",
+    "Primer3Config",
+    "Primer3Tool",
+    "ProgressCallback",
+    "ToolCancelledError",
+    "ToolJobResult",
+    "ToolJobSpec",
+    "ToolRegistry",
+    "UcscGenomeBrowserTool",
+    "build_boulder_io",
+    "create_default_tool_registry",
+    "extract_primers_from_primer3_dict",
+    "find_aligner_executable",
+    "find_tool_executable",
+    "get_external_bin_dir",
+    "parse_blast_xml_hits",
+    "parse_qblast_rid_info",
+    "parse_qblast_status",
+    "parse_ucsc_track_items",
+    "run_cancellable_subprocess",
+    "run_cli_aligner",
+]

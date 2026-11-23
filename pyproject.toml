@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pybioedit"
+version = "0.2.0"
+description = "Cross-Platform Sequence Alignment, Molecular Cloning & Sanger Chromatogram Editor"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+bio = ["biopython>=1.81"]
+dev = ["pytest>=7.4"]
+
+[project.scripts]
+pybioedit = "pybioedit.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
