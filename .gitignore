@@ -1,8 +1,22 @@
+# Virtual environments & local environment files
+.venv/
+venv/
+ENV/
+env/
+.env
+.env.*
+
+# Python build & cache artifacts
 __pycache__/
 *.py[cod]
-*.class
+*$py.class
 *.egg-info/
 dist/
 build/
 .pytest_cache/
 .coverage
+
+# IDE / OS noise
+.vscode/
+.idea/
+Thumbs.db
