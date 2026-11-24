@@ -615,11 +615,18 @@ class VariantCallerDialog(tk.Toplevel):
         ).pack(side=tk.RIGHT, padx=2)
         ttk.Button(ctrl, text="Export TSV", command=self.export_tsv).pack(side=tk.RIGHT, padx=2)
 
-        # Pairwise alignment preview box
+        # Pairwise alignment preview box with horizontal scrollbar
+        aln_frame = ttk.Frame(self)
+        aln_frame.pack(side=tk.TOP, fill=tk.X, padx=8, pady=(0, 6))
         self.aln_text = tk.Text(
-            self, height=5, font=("Courier New", 9), bg="#f8f9fa", wrap=tk.NONE
+            aln_frame, height=5, font=("Courier New", 9), bg="#f8f9fa", wrap=tk.NONE
         )
-        self.aln_text.pack(side=tk.TOP, fill=tk.X, padx=8, pady=(0, 6))
+        self.aln_hbar = ttk.Scrollbar(
+            aln_frame, orient=tk.HORIZONTAL, command=self.aln_text.xview
+        )
+        self.aln_text.configure(xscrollcommand=self.aln_hbar.set)
+        self.aln_text.pack(side=tk.TOP, fill=tk.X)
+        self.aln_hbar.pack(side=tk.TOP, fill=tk.X)
 
         # Variant table
         cols = ("pos", "hgvs", "type", "ref", "call", "tpos", "primary", "secondary", "ratio", "q")
