@@ -1591,14 +1591,10 @@ class PyBioEditWindow(tk.Toplevel):
         base_palette = nuc_palette if self.seq_type_var.get() == "DNA" else aa_palette
         shade_mode = self._normalized_shade_mode()
         thresh = self.threshold_var.get()
+        eff_cell_w = self._effective_cell_w()
+        self._eff_cell_w = eff_cell_w
         font_sz = max(7, min(16, self.cell_h - 9))
         seq_font = (prefs.font_family, font_sz, "bold")
-        try:
-            measured_glyph_w = float(tkfont.Font(root=self.canvas, font=seq_font).measure("W"))
-        except Exception:
-            measured_glyph_w = font_sz * 0.75
-        min_letter_w = max(8.0, measured_glyph_w + 4.0, font_sz * 0.85 + 3.0)
-        eff_cell_w = max(float(self.cell_w), min_letter_w)
         ui_font = ("TkDefaultFont", 9)
 
         ref_idx = (
@@ -1948,11 +1944,23 @@ class PyBioEditWindow(tk.Toplevel):
         self.cell_h = max(14, min(36, self.cell_h + delta))
         self.redraw()
 
+    def _effective_cell_w(self) -> float:
+        font_sz = max(7, min(16, self.cell_h - 9))
+        font_fam = getattr(self.session.preferences, "font_family", "Courier New")
+        seq_font = (font_fam, font_sz, "bold")
+        try:
+            measured_glyph_w = float(tkfont.Font(root=self.canvas, font=seq_font).measure("W"))
+        except Exception:
+            measured_glyph_w = font_sz * 0.75
+        min_letter_w = max(8.0, measured_glyph_w + 4.0, font_sz * 0.85 + 3.0)
+        return max(float(self.cell_w), min_letter_w)
+
     def _canvas_to_cell(self, x: int, y: int) -> tuple[int, int] | None:
         if x < self.name_col_w or y < self.header_h:
             return None
-        col = self.scroll_x + (x - self.name_col_w) // self.cell_w
-        row = self.scroll_y + (y - self.header_h) // self.cell_h
+        eff_cw = self._effective_cell_w()
+        col = int(self.scroll_x + (x - self.name_col_w) // eff_cw)
+        row = int(self.scroll_y + (y - self.header_h) // self.cell_h)
         if 0 <= row < len(self.records):
             return row, max(0, col)
         return None
@@ -2178,7 +2186,7 @@ class PyBioEditWindow(tk.Toplevel):
 
         # (5) Click in the top column ruler selects entire alignment column(s) across all sequences
         if event.x >= self.name_col_w and 0 <= event.y < self.header_h and self.records and self.max_cols > 0:
-            raw_col = self.scroll_x + (event.x - self.name_col_w) // self.cell_w
+            raw_col = int(self.scroll_x + (event.x - self.name_col_w) // self._effective_cell_w())
             col = max(0, min(self.max_cols - 1, raw_col))
             shift_held = bool(event.state & 0x0001)
             if shift_held and self._col_header_drag_anchor is not None:
@@ -2265,8 +2273,9 @@ class PyBioEditWindow(tk.Toplevel):
                 and self.edit_mode_var.get() == "insert"
                 and col < len(self.records[row])
             ):
-                offset_in_cell = (event.x - self.name_col_w) % self.cell_w
-                self.cursor_col = col + (1 if offset_in_cell >= self.cell_w / 2 else 0)
+                eff_cw = self._effective_cell_w()
+                offset_in_cell = (event.x - self.name_col_w) % eff_cw
+                self.cursor_col = col + (1 if offset_in_cell >= eff_cw / 2.0 else 0)
             else:
                 self.cursor_col = col
             self.drag_origin = (row, col)
@@ -2305,7 +2314,7 @@ class PyBioEditWindow(tk.Toplevel):
 
         # (5) Column ruler drag extends multi-column selection across all sequences
         if self._col_header_drag_anchor is not None and self.records and self.max_cols > 0:
-            raw_col = self.scroll_x + (event.x - self.name_col_w) // self.cell_w
+            raw_col = int(self.scroll_x + (event.x - self.name_col_w) // self._effective_cell_w())
             clamped_col = max(0, min(self.max_cols - 1, raw_col))
             c_anchor = self._col_header_drag_anchor
             self.cursor_col = clamped_col
@@ -2323,7 +2332,7 @@ class PyBioEditWindow(tk.Toplevel):
             anchor_row, anchor_col = self._block_drag_anchor
             if self.max_cols > 0:
                 raw_row = self.scroll_y + (event.y - self.header_h) // self.cell_h
-                raw_col = self.scroll_x + (event.x - self.name_col_w) // self.cell_w
+                raw_col = int(self.scroll_x + (event.x - self.name_col_w) // self._effective_cell_w())
                 clamped_row = max(0, min(len(self.records) - 1, raw_row))
                 clamped_col = max(0, min(self.max_cols - 1, raw_col))
                 if (

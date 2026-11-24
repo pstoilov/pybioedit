@@ -1224,11 +1224,12 @@ class SequenceEditorWindow(tk.Toplevel):
     # --- Geometry & Rendering (Blocks of 10, Wrapped Every 50) ---
 
     def _base_x_on_line(self, offset_in_line: int) -> float:
-        """Left X coordinate of the cell at offset_in_line (0..49) within a 50-residue line."""
+        """Left X coordinate of the cell at offset_in_line within a wrapped line."""
         block_idx = offset_in_line // self.BLOCK_SIZE
+        cw = getattr(self, "_eff_char_w", float(self.char_w))
         return (
             self.left_margin
-            + offset_in_line * self.char_w
+            + offset_in_line * cw
             + block_idx * self.block_gap
         )
 
@@ -1373,6 +1374,7 @@ class SequenceEditorWindow(tk.Toplevel):
         except Exception:
             measured_w = font_sz * 0.75
         eff_char_w = max(float(self.char_w), measured_w + 4.0, font_sz * 0.85 + 3.0)
+        self._eff_char_w = eff_char_w
         ruler_font = ("TkDefaultFont", 8)
         pos_font = ("Courier New", 9, "bold")
         ann_font = ("TkDefaultFont", 8, "bold")
@@ -1723,14 +1725,15 @@ class SequenceEditorWindow(tk.Toplevel):
         if count <= 0:
             return start_0
 
+        eff_char_w = getattr(self, "_eff_char_w", float(self.char_w))
         best_idx = start_0
         best_dist = float("inf")
         for off in range(count):
-            bx0 = line_bx(off)
+            bx0 = self._base_x_on_line(off)
             bx1 = bx0 + eff_char_w
             if bx0 <= cx <= bx1:
                 if for_caret and self.edit_mode_var.get() == "insert":
-                    return start_0 + off + (1 if (cx - bx0) >= self.char_w / 2.0 else 0)
+                    return start_0 + off + (1 if (cx - bx0) >= eff_char_w / 2.0 else 0)
                 return start_0 + off
             mid = (bx0 + bx1) / 2.0
             d = abs(cx - mid)
@@ -1739,7 +1742,7 @@ class SequenceEditorWindow(tk.Toplevel):
                 best_idx = start_0 + off
 
         if for_caret and self.edit_mode_var.get() == "insert":
-            last_x1 = line_bx(count - 1) + eff_char_w
+            last_x1 = self._base_x_on_line(count - 1) + eff_char_w
             if cx >= last_x1:
                 return end_0
         return best_idx
