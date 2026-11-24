@@ -15,6 +15,7 @@ dist/
 build/
 .pytest_cache/
 .coverage
+updates/
 
 # IDE / OS noise
 .vscode/

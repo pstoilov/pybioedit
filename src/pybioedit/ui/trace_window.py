@@ -97,6 +97,18 @@ class ChromatogramWindow(tk.Toplevel):
         )
         ttk.Button(tb, text="Reset Trim", command=self.reset_trim).pack(side=tk.LEFT, padx=2)
 
+        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
+
+        ttk.Button(tb, text="Change Base...", command=self.prompt_change_base).pack(
+            side=tk.LEFT, padx=2
+        )
+        ttk.Button(tb, text="Add Base", command=lambda: self.add_base_at_sample(self.last_clicked_sample, "AUTO")).pack(
+            side=tk.LEFT, padx=2
+        )
+        ttk.Button(tb, text="Delete Base", command=self._delete_selected_peak).pack(
+            side=tk.LEFT, padx=2
+        )
+
         ttk.Button(tb, text="Gain +", width=6, command=lambda: self._adjust_gain(1.25)).pack(
             side=tk.RIGHT, padx=2
         )
@@ -126,6 +138,8 @@ class ChromatogramWindow(tk.Toplevel):
     def _bind_events(self) -> None:
         self.canvas.bind("<Configure>", lambda e: self.redraw())
         self.canvas.bind("<Button-1>", self._on_click)
+        self.canvas.bind("<Button-3>", self._on_right_click)
+        self.canvas.bind("<Button-2>", self._on_right_click)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Button-4>", lambda e: self._scroll_samples(-40))
         self.canvas.bind("<Button-5>", lambda e: self._scroll_samples(40))
@@ -134,6 +148,7 @@ class ChromatogramWindow(tk.Toplevel):
         self.bind("<Delete>", lambda e: self._delete_selected_peak())
         self.bind("<BackSpace>", lambda e: self._delete_selected_peak())
         self.bind("<Insert>", lambda e: self._insert_base_at_click())
+        self.canvas.bind("<Key>", self._on_key_edit)
         self.bind("<Key>", self._on_key_edit)
 
     def _adjust_xzoom(self, factor: float) -> None:
@@ -187,14 +202,181 @@ class ChromatogramWindow(tk.Toplevel):
             )
         self.redraw()
 
+    def _infer_dominant_base_at_sample(self, sample_pos: int) -> str:
+        """Infer the highest-amplitude trace channel at/adjacent to `sample_pos`, defaulting to 'N'."""
+        best_base = "N"
+        best_val = 0
+        for b in ("A", "C", "G", "T"):
+            arr = self.chrom.traces.get(b, [])
+            if not arr:
+                continue
+            lo = max(0, sample_pos - 1)
+            hi = min(len(arr), sample_pos + 2)
+            if lo < hi:
+                peak_v = max(arr[lo:hi])
+                if peak_v > best_val:
+                    best_val = peak_v
+                    best_base = b
+        return best_base
+
+    def change_base_call(self, new_base: str, peak_idx: int | None = None) -> bool:
+        """Change the base call at `peak_idx` (or `self.selected_peak`) to a valid base/IUPAC code."""
+        ch = (new_base or "").strip().upper()
+        if ch not in "ACGTRYSWKMBDHVN":
+            return False
+        idx = self.selected_peak if peak_idx is None else peak_idx
+        if not self.chrom.bases and idx == 0:
+            self.chrom.bases.append(ch)
+            self.chrom.peak_locs.append(max(0, self.last_clicked_sample))
+            self.chrom.qualities.append(25)
+            self.chrom.trim_right = len(self.chrom.bases)
+            self.chrom.edited_indices.add(0)
+            self.selected_peak = 0
+            self.redraw()
+            return True
+        if not (0 <= idx < len(self.chrom.bases)):
+            return False
+        self.chrom.bases[idx] = ch
+        self.chrom.edited_indices.add(idx)
+        self.selected_peak = idx
+        self.redraw()
+        return True
+
+    def prompt_change_base(self) -> None:
+        """Open a quick dialog to set or replace the base call at the selected peak."""
+        if not self.chrom.bases:
+            messagebox.showinfo("No Base Selected", "Use 'Add Base' to call a base first.", parent=self)
+            return
+        cur_b = self.chrom.bases[self.selected_peak] if 0 <= self.selected_peak < len(self.chrom.bases) else "N"
+        dlg = tk.Toplevel(self)
+        dlg.title("Change Base Call")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+
+        frame = ttk.Frame(dlg, padding=12)
+        frame.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(
+            frame,
+            text=f"Base #{self.selected_peak + 1} (current: {cur_b}) — enter A, C, G, T, N, or IUPAC:",
+        ).pack(anchor=tk.W, pady=(0, 6))
+
+        var = tk.StringVar(value=cur_b)
+        ent = ttk.Entry(frame, textvariable=var, width=10, font=("Courier New", 11, "bold"))
+        ent.pack(anchor=tk.W, pady=(0, 10))
+        ent.select_range(0, tk.END)
+        ent.focus_set()
+
+        def _apply(_e=None) -> None:
+            if not self.change_base_call(var.get(), self.selected_peak):
+                messagebox.showwarning(
+                    "Invalid Base",
+                    "Enter a valid nucleotide or IUPAC code (A, C, G, T, R, Y, S, W, K, M, B, D, H, V, N).",
+                    parent=dlg,
+                )
+                return
+            dlg.destroy()
+
+        ent.bind("<Return>", _apply)
+        btns = ttk.Frame(frame)
+        btns.pack(fill=tk.X)
+        ttk.Button(btns, text="Apply", command=_apply).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btns, text="Cancel", command=dlg.destroy).pack(side=tk.RIGHT)
+
+    def add_base_at_sample(self, sample_pos: int, base_ch: str = "AUTO") -> int:
+        """Insert a missed/uncalled base at `sample_pos` in sorted peak-location order."""
+        n_samp = max(0, self.chrom.num_samples)
+        clamped_sample = max(0, min(max(0, n_samp - 1), int(sample_pos))) if n_samp > 0 else max(0, int(sample_pos))
+
+        ch = (base_ch or "N").strip().upper()
+        if ch == "AUTO":
+            ch = self._infer_dominant_base_at_sample(clamped_sample)
+        elif ch not in "ACGTRYSWKMBDHVN":
+            ch = "N"
+
+        insert_idx = 0
+        while (
+            insert_idx < len(self.chrom.peak_locs)
+            and self.chrom.peak_locs[insert_idx] < clamped_sample
+        ):
+            insert_idx += 1
+
+        # Pad qualities list if shorter than peak_locs so indices stay aligned
+        while len(self.chrom.qualities) < len(self.chrom.peak_locs):
+            self.chrom.qualities.append(25)
+
+        inferred_q = 25
+        if 0 <= clamped_sample < len(self.chrom.qualities):
+            inferred_q = self.chrom.qualities[clamped_sample]
+
+        self.chrom.bases.insert(insert_idx, ch)
+        self.chrom.peak_locs.insert(insert_idx, clamped_sample)
+        self.chrom.qualities.insert(insert_idx, inferred_q)
+        if self.chrom.trim_right is not None:
+            self.chrom.trim_right = max(self.chrom.trim_right, insert_idx + 1)
+
+        self.chrom.edited_indices = {
+            i + 1 if i >= insert_idx else i for i in self.chrom.edited_indices
+        }
+        self.chrom.edited_indices.add(insert_idx)
+        self.selected_peak = insert_idx
+        self.last_clicked_sample = clamped_sample
+        self.redraw()
+        return insert_idx
+
+    def _on_right_click(self, event) -> None:
+        self.canvas.focus_set()
+        clicked_sample = int(self.scroll_sample + event.x / max(0.25, self.px_per_sample))
+        if self.chrom.num_samples > 0:
+            clicked_sample = max(0, min(self.chrom.num_samples - 1, clicked_sample))
+        self.last_clicked_sample = clicked_sample
+        if self.chrom.peak_locs:
+            self.selected_peak = min(
+                range(len(self.chrom.peak_locs)),
+                key=lambda i: abs(self.chrom.peak_locs[i] - clicked_sample),
+            )
+            self.redraw()
+
+        menu = tk.Menu(self, tearoff=0)
+        if self.chrom.bases and 0 <= self.selected_peak < len(self.chrom.bases):
+            cur_b = self.chrom.bases[self.selected_peak]
+            menu.add_command(
+                label=f"Change Base #{self.selected_peak + 1} ('{cur_b}')...",
+                command=self.prompt_change_base,
+            )
+            for b_opt in ("A", "C", "G", "T", "N"):
+                menu.add_command(
+                    label=f"Set Base #{self.selected_peak + 1} to {b_opt}",
+                    command=lambda bb=b_opt: self.change_base_call(bb, self.selected_peak),
+                )
+            menu.add_separator()
+        menu.add_command(
+            label=f"Add Base at Sample {clicked_sample} (Auto Peak)",
+            command=lambda sp=clicked_sample: self.add_base_at_sample(sp, "AUTO"),
+        )
+        menu.add_command(
+            label=f"Add Base 'N' at Sample {clicked_sample}",
+            command=lambda sp=clicked_sample: self.add_base_at_sample(sp, "N"),
+        )
+        if self.chrom.bases and 0 <= self.selected_peak < len(self.chrom.bases):
+            menu.add_separator()
+            menu.add_command(
+                label=f"Delete Selected Base #{self.selected_peak + 1}",
+                command=self._delete_selected_peak,
+            )
+
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
     def _on_key_edit(self, event) -> None:
-        ch = event.char.upper()
+        if getattr(event, "state", 0) & 0x0004:  # Ignore Ctrl+<key> shortcuts
+            return
+        ch = (event.char or "").upper()
         if not ch or ch not in "ACGTRYSWKMBDHVN":
             return
-        if not (0 <= self.selected_peak < len(self.chrom.bases)):
-            return
-        self.chrom.bases[self.selected_peak] = ch
-        self.chrom.edited_indices.add(self.selected_peak)
+        self.change_base_call(ch, self.selected_peak)
         self._step_peak(1)
 
     def _delete_selected_peak(self) -> None:
@@ -202,7 +384,8 @@ class ChromatogramWindow(tk.Toplevel):
             return
         idx = self.selected_peak
         del self.chrom.bases[idx]
-        del self.chrom.peak_locs[idx]
+        if idx < len(self.chrom.peak_locs):
+            del self.chrom.peak_locs[idx]
         if idx < len(self.chrom.qualities):
             del self.chrom.qualities[idx]
         if self.chrom.trim_right is not None:
@@ -214,24 +397,7 @@ class ChromatogramWindow(tk.Toplevel):
         self.redraw()
 
     def _insert_base_at_click(self) -> None:
-        sample_pos = self.last_clicked_sample
-        insert_idx = 0
-        while (
-            insert_idx < len(self.chrom.peak_locs)
-            and self.chrom.peak_locs[insert_idx] < sample_pos
-        ):
-            insert_idx += 1
-        self.chrom.bases.insert(insert_idx, "N")
-        self.chrom.peak_locs.insert(insert_idx, sample_pos)
-        self.chrom.qualities.insert(insert_idx, 25)
-        if self.chrom.trim_right is not None:
-            self.chrom.trim_right += 1
-        self.chrom.edited_indices = {
-            i + 1 if i >= insert_idx else i for i in self.chrom.edited_indices
-        }
-        self.chrom.edited_indices.add(insert_idx)
-        self.selected_peak = insert_idx
-        self.redraw()
+        self.add_base_at_sample(self.last_clicked_sample, "AUTO")
 
     def reverse_complement_trace(self) -> None:
         total_b = len(self.chrom.bases)
