@@ -32,6 +32,7 @@ from ..models import SequenceAnnotation
 from ..tools import create_default_tool_registry
 from .contig_dialog import ContigAssemblyDialog
 from .plasmid_map_window import PlasmidMapWindow
+from .toolbar_icons import CompactToolbarManager
 from .sequence_print_window import SequencePrintExportWindow
 from .preferences_dialog import PreferencesDialog
 from .seq_editor_window import SequenceEditorWindow
@@ -904,68 +905,53 @@ class PyBioEditWindow(tk.Toplevel):
         self.config(menu=menubar)
 
     def _build_toolbar(self) -> None:
-        tb = ttk.Frame(self, padding=(6, 4))
-        tb.pack(side=tk.TOP, fill=tk.X)
+        prefs = getattr(self.session, "preferences", None)
+        ui_sc = getattr(prefs, "ui_scale", 1.0)
+        auto_hd = getattr(prefs, "auto_hidpi", True)
+        self.toolbar_mgr = CompactToolbarManager(self, ui_scale=ui_sc, auto_hidpi=auto_hd)
 
-        ttk.Button(tb, text="New", width=5, command=self.new_alignment).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Open", width=6, command=self.open_file).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Save", width=6, command=self.save_file).pack(side=tk.LEFT, padx=2)
-        ttk.Button(
-            tb, text="Copy Seq", width=9, command=self.copy_selected_sequences
-        ).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Paste Seq", width=9, command=self.paste_sequences).pack(
-            side=tk.LEFT, padx=2
-        )
-        ttk.Button(tb, text="Undo", width=6, command=self.undo).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Redo", width=6, command=self.redo).pack(side=tk.LEFT, padx=2)
-
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
-
-        ttk.Label(tb, text="Mode:").pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Radiobutton(
-            tb, text="Edit", variable=self.mode_var, value="edit", command=self.redraw
-        ).pack(side=tk.LEFT)
-        ttk.Radiobutton(
-            tb, text="Slide", variable=self.mode_var, value="slide", command=self.redraw
-        ).pack(side=tk.LEFT, padx=(2, 0))
-
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
-
-        ttk.Label(tb, text="Typing:").pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Radiobutton(
-            tb, text="Insert", variable=self.edit_mode_var, value="insert", command=self.redraw
-        ).pack(side=tk.LEFT)
-        ttk.Radiobutton(
-            tb,
-            text="Overwrite",
-            variable=self.edit_mode_var,
-            value="overwrite",
+        self.toolbar_mgr.add_action("New Alignment", self.new_alignment, tabler_icon="file-plus")
+        self.toolbar_mgr.add_action("Open File", self.open_file, tabler_icon="file-open")
+        self.toolbar_mgr.add_action("Save File", self.save_file, tabler_icon="device-floppy")
+        self.toolbar_mgr.add_separator()
+        self.toolbar_mgr.add_action("Copy Selected Sequences", self.copy_selected_sequences, tabler_icon="copy")
+        self.toolbar_mgr.add_action("Paste Sequences", self.paste_sequences, tabler_icon="clipboard")
+        self.toolbar_mgr.add_action("Undo", self.undo, tabler_icon="arrow-back-up")
+        self.toolbar_mgr.add_action("Redo", self.redo, tabler_icon="arrow-forward-up")
+        self.toolbar_mgr.add_separator()
+        self.toolbar_mgr.add_action("Contig Assembly (OLC)", self.open_contig_assembler, tabler_icon="git-merge")
+        self.toolbar_mgr.add_action("Zoom In (+)", lambda: self.zoom(2), tabler_icon="zoom-in")
+        self.toolbar_mgr.add_action("Zoom Out (-)", lambda: self.zoom(-2), tabler_icon="zoom-out")
+        self.toolbar_mgr.add_separator()
+        self.toolbar_mgr.add_radio_group(
+            "Mode",
+            self.mode_var,
+            [("Edit", "edit"), ("Slide", "slide")],
             command=self.redraw,
-        ).pack(side=tk.LEFT, padx=(2, 0))
-
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
-
-        type_cb = ttk.Combobox(
-            tb, textvariable=self.seq_type_var, values=["DNA", "AA"], width=5, state="readonly"
+            min_width_px=92,
         )
-        type_cb.pack(side=tk.LEFT)
-        type_cb.bind("<<ComboboxSelected>>", lambda e: self.redraw())
-
-        shade_cb = ttk.Combobox(
-            tb,
-            textvariable=self.shade_var,
-            values=["Color", "Identity", "Dots"],
-            width=9,
-            state="readonly",
+        self.toolbar_mgr.add_radio_group(
+            "Typing",
+            self.edit_mode_var,
+            [("Ins", "insert"), ("Ovr", "overwrite")],
+            command=self.redraw,
+            min_width_px=86,
         )
-        shade_cb.pack(side=tk.LEFT, padx=(4, 0))
-        shade_cb.bind("<<ComboboxSelected>>", lambda e: self.redraw())
-
-        ttk.Button(tb, text="Zoom In (+)", width=11, command=lambda: self.zoom(2)).pack(
-            side=tk.RIGHT, padx=2
+        self.toolbar_mgr.add_combobox(
+            "Sequence Type",
+            self.seq_type_var,
+            ["DNA", "AA"],
+            command=self.redraw,
+            width=4,
+            min_width_px=54,
         )
-        ttk.Button(tb, text="Zoom Out (-)", width=12, command=lambda: self.zoom(-2)).pack(
-            side=tk.RIGHT, padx=2
+        self.toolbar_mgr.add_combobox(
+            "Shading Mode",
+            self.shade_var,
+            ["Color", "Identity", "Dots"],
+            command=self.redraw,
+            width=8,
+            min_width_px=82,
         )
 
     def _build_workspace(self) -> None:

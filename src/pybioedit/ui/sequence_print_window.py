@@ -22,6 +22,7 @@ from ..io.sequence_export import (
     export_annotated_sequence_graphic,
 )
 from ..models import SequenceRecord
+from .toolbar_icons import CompactToolbarManager
 
 
 class FeatureVisibilityDialog(tk.Toplevel):
@@ -138,68 +139,51 @@ class SequencePrintExportWindow(tk.Toplevel):
         self.redraw()
 
     def _build_controls(self) -> None:
-        top = ttk.Frame(self, padding=(8, 6))
-        top.pack(side=tk.TOP, fill=tk.X)
+        self.toolbar_mgr = CompactToolbarManager(self)
 
-        ttk.Button(top, text="Features...", command=self.open_feature_visibility_dialog).pack(
-            side=tk.LEFT, padx=(0, 8)
-        )
+        self.toolbar_mgr.add_action("Export Graphic (SVG/PDF/PNG)", self.export_graphic, tabler_icon="download")
+        self.toolbar_mgr.add_action("Feature Visibility", self.open_feature_visibility_dialog, tabler_icon="list")
+        self.toolbar_mgr.add_action("Apply Page / Box Settings", self.redraw, tabler_icon="check")
+        self.toolbar_mgr.add_separator()
+        self.toolbar_mgr.add_action("Increase Font & Feature Size", lambda: self.adjust_size(0.15), tabler_icon="maximize")
+        self.toolbar_mgr.add_action("Decrease Font & Feature Size", lambda: self.adjust_size(-0.15), tabler_icon="minimize")
+        self.toolbar_mgr.add_action("Zoom In Preview", lambda: self.adjust_zoom(0.15), tabler_icon="zoom-in")
+        self.toolbar_mgr.add_action("Zoom Out Preview", lambda: self.adjust_zoom(-0.15), tabler_icon="zoom-out")
+        self.toolbar_mgr.add_separator()
 
-        ttk.Label(top, text="Page:").pack(side=tk.LEFT, padx=(0, 2))
-        preset_cb = ttk.Combobox(
-            top,
-            textvariable=self.preset_var,
-            values=list(PAGE_PRESETS_PT.keys()) + ["Custom"],
+        self.toolbar_mgr.add_combobox(
+            "Page Preset",
+            self.preset_var,
+            list(PAGE_PRESETS_PT.keys()) + ["Custom"],
+            command=self.redraw,
             width=9,
-            state="readonly",
+            min_width_px=86,
         )
-        preset_cb.pack(side=tk.LEFT, padx=(0, 6))
-        preset_cb.bind("<<ComboboxSelected>>", lambda _e: self.redraw())
-
-        ttk.Label(top, text="Orient:").pack(side=tk.LEFT, padx=(0, 2))
-        ori_cb = ttk.Combobox(
-            top,
-            textvariable=self.orientation_var,
-            values=["portrait", "landscape"],
+        self.toolbar_mgr.add_combobox(
+            "Orientation",
+            self.orientation_var,
+            ["portrait", "landscape"],
+            command=self.redraw,
             width=9,
-            state="readonly",
+            min_width_px=86,
         )
-        ori_cb.pack(side=tk.LEFT, padx=(0, 6))
-        ori_cb.bind("<<ComboboxSelected>>", lambda _e: self.redraw())
-
-        ttk.Label(top, text="Page W/H:").pack(side=tk.LEFT)
-        ttk.Entry(top, textvariable=self.custom_w_var, width=5).pack(side=tk.LEFT, padx=(2, 2))
-        ttk.Entry(top, textvariable=self.custom_h_var, width=5).pack(side=tk.LEFT, padx=(0, 2))
-        unit_cb = ttk.Combobox(
-            top,
-            textvariable=self.custom_unit_var,
-            values=["in", "mm", "pt"],
+        self.toolbar_mgr.add_combobox(
+            "Units",
+            self.custom_unit_var,
+            ["in", "mm", "pt"],
+            command=self.redraw,
             width=4,
-            state="readonly",
+            min_width_px=52,
         )
-        unit_cb.pack(side=tk.LEFT, padx=(0, 6))
-        unit_cb.bind("<<ComboboxSelected>>", lambda _e: self.redraw())
 
-        ttk.Label(top, text="Box W/H:").pack(side=tk.LEFT)
-        ttk.Entry(top, textvariable=self.box_w_var, width=5).pack(side=tk.LEFT, padx=(2, 2))
-        ttk.Entry(top, textvariable=self.box_h_var, width=5).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(top, text="Apply", width=6, command=self.redraw).pack(side=tk.LEFT, padx=(0, 6))
-
-        ttk.Button(top, text="Export Graphic...", command=self.export_graphic).pack(
-            side=tk.RIGHT, padx=(6, 0)
-        )
-        ttk.Button(top, text="Zoom -", width=7, command=lambda: self.adjust_zoom(-0.15)).pack(
-            side=tk.RIGHT, padx=2
-        )
-        ttk.Button(top, text="Zoom +", width=7, command=lambda: self.adjust_zoom(0.15)).pack(
-            side=tk.RIGHT, padx=2
-        )
-        ttk.Button(top, text="Size -", width=7, command=lambda: self.adjust_size(-0.15)).pack(
-            side=tk.RIGHT, padx=2
-        )
-        ttk.Button(top, text="Size +", width=7, command=lambda: self.adjust_size(0.15)).pack(
-            side=tk.RIGHT, padx=2
-        )
+        dims_f = ttk.Frame(self.toolbar_mgr._left_bar)
+        ttk.Label(dims_f, text="Page:").pack(side=tk.LEFT)
+        ttk.Entry(dims_f, textvariable=self.custom_w_var, width=4).pack(side=tk.LEFT, padx=(1, 1))
+        ttk.Entry(dims_f, textvariable=self.custom_h_var, width=4).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Label(dims_f, text="Box:").pack(side=tk.LEFT)
+        ttk.Entry(dims_f, textvariable=self.box_w_var, width=4).pack(side=tk.LEFT, padx=(1, 1))
+        ttk.Entry(dims_f, textvariable=self.box_h_var, width=4).pack(side=tk.LEFT)
+        self.toolbar_mgr.add_widget(dims_f, "Page & Box Dimensions", min_width_px=210, overflow_command=self.redraw)
 
     def _build_canvas(self) -> None:
         wrap = ttk.Frame(self)

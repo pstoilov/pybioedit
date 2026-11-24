@@ -19,6 +19,7 @@ from ..models import SequenceAnnotation, SequenceRecord
 from ..config.preferences import load_preferences
 from ..tools import Primer3Tool
 from .plasmid_map_window import PlasmidMapWindow
+from .toolbar_icons import CompactToolbarManager
 from .sequence_print_window import SequencePrintExportWindow
 from .primer3_dialog import Primer3OptionsDialog
 from .tool_dialogs import ToolJobRunnerDialog, ToolParameterDialog
@@ -596,92 +597,51 @@ class SequenceEditorWindow(tk.Toplevel):
         self.redraw()
 
     def _build_toolbar(self) -> None:
-        tb = ttk.Frame(self, padding=(6, 4))
-        tb.pack(side=tk.TOP, fill=tk.X)
+        self.toolbar_mgr = CompactToolbarManager(self)
 
-        ttk.Button(
-            tb, text="Apply & Close", width=13, command=self.close_and_apply
-        ).pack(side=tk.LEFT, padx=2)
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
+        self.toolbar_mgr.add_action("Apply & Close", self.close_and_apply, tabler_icon="check")
+        self.toolbar_mgr.add_separator()
 
-        ttk.Label(tb, text="Name:").pack(side=tk.LEFT, padx=(0, 2))
+        name_f = ttk.Frame(self.toolbar_mgr._left_bar)
+        ttk.Label(name_f, text="Name:").pack(side=tk.LEFT, padx=(0, 2))
         self.seq_name_var = tk.StringVar(value=self.record.name)
-        name_entry = ttk.Entry(tb, textvariable=self.seq_name_var, width=18)
-        name_entry.pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Entry(name_f, textvariable=self.seq_name_var, width=16).pack(side=tk.LEFT)
         self.seq_name_var.trace_add("write", self._on_seq_name_changed)
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
+        self.toolbar_mgr.add_widget(name_f, "Sequence Name", min_width_px=155)
+        self.toolbar_mgr.add_separator()
 
-        ttk.Button(tb, text="Undo", width=6, command=self.undo).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Redo", width=6, command=self.redo).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Cut", width=5, command=self.cut_selection).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Copy", width=6, command=self.copy_selection).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Paste", width=6, command=self.paste_at_cursor).pack(side=tk.LEFT, padx=2)
+        self.toolbar_mgr.add_action("Undo", self.undo, tabler_icon="arrow-back-up")
+        self.toolbar_mgr.add_action("Redo", self.redo, tabler_icon="arrow-forward-up")
+        self.toolbar_mgr.add_action("Cut Selection", self.cut_selection, tabler_icon="scissors")
+        self.toolbar_mgr.add_action("Copy Selection", self.copy_selection, tabler_icon="copy")
+        self.toolbar_mgr.add_action("Paste at Cursor", self.paste_at_cursor, tabler_icon="clipboard")
+        self.toolbar_mgr.add_separator()
 
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
+        self.toolbar_mgr.add_action("Add Annotation", self.open_add_annotation_dialog, tabler_icon="plus")
+        self.toolbar_mgr.add_action("Plasmid / Feature Map", self.open_plasmid_map, tabler_icon="circle-dot")
+        self.toolbar_mgr.add_action("Design Primers (Primer3)", self.open_primer3_designer, tabler_icon="target")
+        self.toolbar_mgr.add_action("Features List", self.open_features_list_window, tabler_icon="list")
+        self.toolbar_mgr.add_action("Export Sequence Graphic", self.open_print_export_window, tabler_icon="download")
+        self.toolbar_mgr.add_separator()
 
-        ttk.Label(tb, text="Typing:").pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Radiobutton(
-            tb, text="Insert", variable=self.edit_mode_var, value="insert", command=self.redraw
-        ).pack(side=tk.LEFT)
-        ttk.Radiobutton(
-            tb,
-            text="Overwrite",
-            variable=self.edit_mode_var,
-            value="overwrite",
+        self.toolbar_mgr.add_action("Zoom In (+)", lambda: self.zoom(1), tabler_icon="zoom-in")
+        self.toolbar_mgr.add_action("Zoom Out (-)", lambda: self.zoom(-1), tabler_icon="zoom-out")
+        self.toolbar_mgr.add_separator()
+
+        self.toolbar_mgr.add_radio_group(
+            "Typing",
+            self.edit_mode_var,
+            [("Ins", "insert"), ("Ovr", "overwrite")],
             command=self.redraw,
-        ).pack(side=tk.LEFT, padx=(2, 0))
-
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
-
-        type_cb = ttk.Combobox(
-            tb,
-            textvariable=self.seq_type_var,
-            values=["DNA", "AA"],
-            width=5,
-            state="readonly",
+            min_width_px=86,
         )
-        type_cb.pack(side=tk.LEFT)
-        type_cb.bind("<<ComboboxSelected>>", lambda _e: self.redraw())
-
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
-
-        # (4.1) Toolbar button labeled "Add Annotation"
-        ttk.Button(
-            tb,
-            text="Add Annotation",
-            width=15,
-            command=self.open_add_annotation_dialog,
-        ).pack(side=tk.LEFT, padx=2)
-        ttk.Button(
-            tb,
-            text="Map",
-            width=6,
-            command=self.open_plasmid_map,
-        ).pack(side=tk.LEFT, padx=2)
-        ttk.Button(
-            tb,
-            text="Primers",
-            width=8,
-            command=self.open_primer3_designer,
-        ).pack(side=tk.LEFT, padx=2)
-        ttk.Button(
-            tb,
-            text="Features",
-            width=9,
-            command=self.open_features_list_window,
-        ).pack(side=tk.LEFT, padx=2)
-        ttk.Button(
-            tb,
-            text="Export...",
-            width=9,
-            command=self.open_print_export_window,
-        ).pack(side=tk.LEFT, padx=2)
-
-        ttk.Button(tb, text="Zoom +", width=7, command=lambda: self.zoom(1)).pack(
-            side=tk.RIGHT, padx=2
-        )
-        ttk.Button(tb, text="Zoom -", width=7, command=lambda: self.zoom(-1)).pack(
-            side=tk.RIGHT, padx=2
+        self.toolbar_mgr.add_combobox(
+            "Sequence Type",
+            self.seq_type_var,
+            ["DNA", "AA"],
+            command=self.redraw,
+            width=4,
+            min_width_px=54,
         )
 
     def _build_workspace(self) -> None:

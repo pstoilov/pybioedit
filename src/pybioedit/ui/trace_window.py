@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from ..constants import TRACE_COLORS
 from ..io.trace_io import encode_scf_v3, load_chromatogram_file
 from ..models import ChromatogramData, SequenceRecord
+from .toolbar_icons import CompactToolbarManager
 
 if TYPE_CHECKING:
     from .main_window import PyBioEditWindow
@@ -62,65 +63,39 @@ class ChromatogramWindow(tk.Toplevel):
         self.after(50, self.redraw)
 
     def _build_ui(self) -> None:
-        tb = ttk.Frame(self, padding=(6, 4))
-        tb.pack(side=tk.TOP, fill=tk.X)
+        self.toolbar_mgr = CompactToolbarManager(self)
 
-        ttk.Button(tb, text="Open .ab1/.scf", command=self.open_trace).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Save .scf", command=self.save_scf).pack(side=tk.LEFT, padx=2)
-        ttk.Button(tb, text="Send to Alignment", command=self.send_to_alignment).pack(
-            side=tk.LEFT, padx=4
-        )
-        ttk.Button(
-            tb, text="Align & Call Variants", command=self.open_variant_caller
-        ).pack(side=tk.LEFT, padx=4)
+        self.toolbar_mgr.add_action("Open .ab1/.scf", self.open_trace, tabler_icon="file-open")
+        self.toolbar_mgr.add_action("Save .scf", self.save_scf, tabler_icon="device-floppy")
+        self.toolbar_mgr.add_action("Send to Alignment", self.send_to_alignment, tabler_icon="dna")
+        self.toolbar_mgr.add_action("Align & Call Variants", self.open_variant_caller, tabler_icon="microscope")
+        self.toolbar_mgr.add_separator()
 
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
+        self.toolbar_mgr.add_action("Reverse Complement Trace", self.reverse_complement_trace, tabler_icon="arrows-exchange")
+        self.toolbar_mgr.add_action("Auto-Trim Q<20", self.auto_trim_quality, tabler_icon="cut-trim")
+        self.toolbar_mgr.add_action("Reset Trim", self.reset_trim, tabler_icon="refresh")
+        self.toolbar_mgr.add_separator()
 
-        ttk.Label(tb, text="Channels:").pack(side=tk.LEFT, padx=(0, 4))
+        self.toolbar_mgr.add_action("Change Base Call...", self.prompt_change_base, tabler_icon="edit")
+        self.toolbar_mgr.add_action("Add Missed Base", lambda: self.add_base_at_sample(self.last_clicked_sample, "AUTO"), tabler_icon="plus")
+        self.toolbar_mgr.add_action("Delete Selected Base", self._delete_selected_peak, tabler_icon="trash")
+        self.toolbar_mgr.add_separator()
+
+        self.toolbar_mgr.add_action("Gain +", lambda: self._adjust_gain(1.25), tabler_icon="arrows-vertical-plus")
+        self.toolbar_mgr.add_action("Gain -", lambda: self._adjust_gain(0.8), tabler_icon="arrows-vertical-minus")
+        self.toolbar_mgr.add_action("Horizontal Zoom +", lambda: self._adjust_xzoom(1.25), tabler_icon="arrows-horizontal-plus")
+        self.toolbar_mgr.add_action("Horizontal Zoom -", lambda: self._adjust_xzoom(0.8), tabler_icon="arrows-horizontal-minus")
+        self.toolbar_mgr.add_separator()
+
         for base, var in (
             ("A", self.show_a),
             ("C", self.show_c),
             ("G", self.show_g),
             ("T", self.show_t),
         ):
-            ttk.Checkbutton(tb, text=base, variable=var, command=self.redraw).pack(
-                side=tk.LEFT, padx=2
+            self.toolbar_mgr.add_checkbutton(
+                f"Channel {base}", var, command=self.redraw, short_label=base, min_width_px=34
             )
-
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
-
-        ttk.Button(tb, text="RevComp Trace", command=self.reverse_complement_trace).pack(
-            side=tk.LEFT, padx=2
-        )
-        ttk.Button(tb, text="Trim Q<20", command=self.auto_trim_quality).pack(
-            side=tk.LEFT, padx=2
-        )
-        ttk.Button(tb, text="Reset Trim", command=self.reset_trim).pack(side=tk.LEFT, padx=2)
-
-        ttk.Separator(tb, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=6)
-
-        ttk.Button(tb, text="Change Base...", command=self.prompt_change_base).pack(
-            side=tk.LEFT, padx=2
-        )
-        ttk.Button(tb, text="Add Base", command=lambda: self.add_base_at_sample(self.last_clicked_sample, "AUTO")).pack(
-            side=tk.LEFT, padx=2
-        )
-        ttk.Button(tb, text="Delete Base", command=self._delete_selected_peak).pack(
-            side=tk.LEFT, padx=2
-        )
-
-        ttk.Button(tb, text="Gain +", width=6, command=lambda: self._adjust_gain(1.25)).pack(
-            side=tk.RIGHT, padx=2
-        )
-        ttk.Button(tb, text="Gain -", width=6, command=lambda: self._adjust_gain(0.8)).pack(
-            side=tk.RIGHT, padx=2
-        )
-        ttk.Button(tb, text="X +", width=5, command=lambda: self._adjust_xzoom(1.25)).pack(
-            side=tk.RIGHT, padx=2
-        )
-        ttk.Button(tb, text="X -", width=5, command=lambda: self._adjust_xzoom(0.8)).pack(
-            side=tk.RIGHT, padx=2
-        )
 
         body = ttk.Frame(self)
         body.pack(side=tk.TOP, fill=tk.BOTH, expand=True)

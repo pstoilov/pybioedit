@@ -14,6 +14,7 @@ from ..models import (
     SequenceRecord,
 )
 from ..tools import assemble_contigs
+from .toolbar_icons import CompactToolbarManager
 
 if TYPE_CHECKING:
     from .main_window import PyBioEditWindow
@@ -50,38 +51,26 @@ class ContigAssemblyDialog(tk.Toplevel):
             self.run_assembly()
 
     def _build_ui(self) -> None:
-        top_bar = ttk.Frame(self, padding=(8, 6))
-        top_bar.pack(side=tk.TOP, fill=tk.X)
+        self.toolbar_mgr = CompactToolbarManager(self)
 
-        ttk.Button(top_bar, text="Load Reads (FASTA/FASTQ)...", command=self._load_reads_file).pack(
-            side=tk.LEFT, padx=(0, 4)
-        )
-        ttk.Button(top_bar, text="Paste Reads...", command=self._open_paste_reads_dialog).pack(
-            side=tk.LEFT, padx=(0, 4)
-        )
-        ttk.Button(top_bar, text="Import from Alignment", command=self._import_from_alignment).pack(
-            side=tk.LEFT, padx=(0, 4)
-        )
-        ttk.Button(top_bar, text="Clear Inputs", command=self._clear_inputs).pack(
-            side=tk.LEFT, padx=(0, 8)
-        )
+        self.toolbar_mgr.add_action("Load Reads (FASTA/FASTQ)", self._load_reads_file, tabler_icon="file-open")
+        self.toolbar_mgr.add_action("Paste Reads", self._open_paste_reads_dialog, tabler_icon="clipboard")
+        self.toolbar_mgr.add_action("Import from Alignment", self._import_from_alignment, tabler_icon="dna")
+        self.toolbar_mgr.add_action("Clear Inputs", self._clear_inputs, tabler_icon="trash")
+        self.toolbar_mgr.add_separator()
+        self.toolbar_mgr.add_action("Assemble Contigs", self.run_assembly, tabler_icon="git-merge")
+        self.toolbar_mgr.add_separator()
 
-        ttk.Label(top_bar, text="Min Overlap:").pack(side=tk.LEFT)
-        ttk.Entry(top_bar, textvariable=self.min_overlap_var, width=5).pack(side=tk.LEFT, padx=(2, 6))
-
-        ttk.Label(top_bar, text="Min ID:").pack(side=tk.LEFT)
-        ttk.Entry(top_bar, textvariable=self.min_identity_var, width=5).pack(side=tk.LEFT, padx=(2, 6))
-
-        ttk.Label(top_bar, text="Consensus:").pack(side=tk.LEFT)
-        ttk.Entry(top_bar, textvariable=self.consensus_thresh_var, width=5).pack(side=tk.LEFT, padx=(2, 6))
-
-        ttk.Checkbutton(top_bar, text="RevComp", variable=self.allow_rc_var).pack(
-            side=tk.LEFT, padx=(0, 6)
-        )
-        ttk.Checkbutton(top_bar, text="Include Consensus", variable=self.include_consensus_var).pack(
-            side=tk.LEFT, padx=(0, 6)
-        )
-        ttk.Button(top_bar, text="Assemble Contigs", command=self.run_assembly).pack(side=tk.RIGHT)
+        cfg_f = ttk.Frame(self.toolbar_mgr._left_bar)
+        ttk.Label(cfg_f, text="Ov:").pack(side=tk.LEFT)
+        ttk.Entry(cfg_f, textvariable=self.min_overlap_var, width=4).pack(side=tk.LEFT, padx=(1, 4))
+        ttk.Label(cfg_f, text="ID:").pack(side=tk.LEFT)
+        ttk.Entry(cfg_f, textvariable=self.min_identity_var, width=4).pack(side=tk.LEFT, padx=(1, 4))
+        ttk.Label(cfg_f, text="Cons:").pack(side=tk.LEFT)
+        ttk.Entry(cfg_f, textvariable=self.consensus_thresh_var, width=4).pack(side=tk.LEFT, padx=(1, 2))
+        self.toolbar_mgr.add_widget(cfg_f, "Assembly Parameters", min_width_px=195)
+        self.toolbar_mgr.add_checkbutton("Allow Reverse Complement", self.allow_rc_var, short_label="RC", min_width_px=42)
+        self.toolbar_mgr.add_checkbutton("Include Consensus", self.include_consensus_var, short_label="+Cons", min_width_px=58)
 
         split = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         split.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=8, pady=(0, 6))
