@@ -272,7 +272,7 @@ def assemble_contigs(
             off = normalized_offsets[r_idx]
             oseq = oriented_seqs[r_idx]
             is_rc = bool(read_rc.get(r_idx, False))
-            disp_name = f"{orig_rec.name}(RC)" if is_rc else orig_rec.name
+            disp_name = f"{orig_rec.name}-" if is_rc else f"{orig_rec.name}+"
             padded = ("-" * off) + oseq + ("-" * max(0, total_aln_len - (off + len(oseq))))
             aligned_reads.append(
                 SequenceRecord.from_str(

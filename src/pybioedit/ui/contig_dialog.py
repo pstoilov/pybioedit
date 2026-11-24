@@ -138,10 +138,10 @@ class ContigAssemblyDialog(tk.Toplevel):
         bot = ttk.Frame(self, padding=(8, 4))
         bot.pack(side=tk.BOTTOM, fill=tk.X)
         ttk.Button(
-            bot, text="Send Contig to Main Alignment", command=self.send_selected_contig_to_alignment
+            bot, text="Send Contig to New Alignment", command=self.send_selected_contig_to_new_alignment
         ).pack(side=tk.LEFT, padx=(0, 8))
         ttk.Button(
-            bot, text="Send All Contigs to Main Alignment", command=self.send_all_contigs_to_alignment
+            bot, text="Send All Contigs to New Alignment", command=self.send_all_contigs_to_new_alignment
         ).pack(side=tk.LEFT, padx=(0, 8))
 
         self.status_var = tk.StringVar(value="Ready")
@@ -314,36 +314,47 @@ class ContigAssemblyDialog(tk.Toplevel):
         self.aln_text.insert("1.0", "\n".join(lines) + "\n")
         self.aln_text.configure(state=tk.DISABLED)
 
-    def send_selected_contig_to_alignment(self) -> None:
+    def _open_records_in_new_alignment(self, recs: list[SequenceRecord], label: str) -> PyBioEditWindow | None:
+        if not recs:
+            return None
+        cloned = [r.clone() for r in recs]
+        session = getattr(self.app, "session", None)
+        if session is not None and hasattr(session, "new_window"):
+            new_win = session.new_window(records=cloned, current_file=None, load_demo=False)
+            new_win.seq_type_var.set("DNA")
+            new_win.redraw()
+            new_win.status_var.set(f"Loaded {label} ({len(cloned)} sequence(s)).")
+            self.status_var.set(f"Opened {label} ({len(cloned)} sequence(s)) in a new alignment window.")
+            return new_win
+        self.app._push_undo()
+        self.app.records.extend(cloned)
+        self.app.seq_type_var.set("DNA")
+        self.app.redraw()
+        return self.app
+
+    def send_selected_contig_to_new_alignment(self) -> PyBioEditWindow | None:
         ctg = self._selected_contig()
         if ctg is None:
             messagebox.showinfo("No Contig", "Assemble or select a contig first.", parent=self)
-            return
+            return None
         recs = ctg.to_alignment_records(include_consensus=bool(self.include_consensus_var.get()))
-        if not recs:
-            return
-        self.app._push_undo()
-        self.app.records.extend(recs)
-        self.app.seq_type_var.set("DNA")
-        self.app.redraw()
-        self.app.status_var.set(
-            f"Sent {ctg.contig_id} ({len(recs)} alignment/consensus sequences) to main alignment."
-        )
+        return self._open_records_in_new_alignment(recs, ctg.contig_id)
 
-    def send_all_contigs_to_alignment(self) -> None:
+    def send_all_contigs_to_new_alignment(self) -> list[PyBioEditWindow]:
         if not self.assembly_result or not self.assembly_result.contigs:
             messagebox.showinfo("No Contigs", "No assembled contigs available.", parent=self)
-            return
+            return []
         inc_cons = bool(self.include_consensus_var.get())
-        all_recs: list[SequenceRecord] = []
+        opened: list[PyBioEditWindow] = []
         for ctg in self.assembly_result.contigs:
-            all_recs.extend(ctg.to_alignment_records(include_consensus=inc_cons))
-        if not all_recs:
-            return
-        self.app._push_undo()
-        self.app.records.extend(all_recs)
-        self.app.seq_type_var.set("DNA")
-        self.app.redraw()
-        self.app.status_var.set(
-            f"Sent {len(self.assembly_result.contigs)} contig(s) ({len(all_recs)} sequences) to alignment."
-        )
+            recs = ctg.to_alignment_records(include_consensus=inc_cons)
+            win = self._open_records_in_new_alignment(recs, ctg.contig_id)
+            if win is not None:
+                opened.append(win)
+        return opened
+
+    def send_selected_contig_to_alignment(self) -> PyBioEditWindow | None:
+        return self.send_selected_contig_to_new_alignment()
+
+    def send_all_contigs_to_alignment(self) -> list[PyBioEditWindow]:
+        return self.send_all_contigs_to_new_alignment()
