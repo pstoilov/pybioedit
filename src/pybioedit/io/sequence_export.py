@@ -267,15 +267,18 @@ def _build_sequence_scene(
     seq = record.seq
     n = len(seq)
     m = opts.scaled_metrics()
-    char_w = m["char_w"]
+    font_sz = m["font_sz"]
+    char_w = max(m["char_w"], font_sz * 0.85 + 3.0)
     seq_h = m["seq_h"]
     block_gap = m["block_gap"]
-    ruler_h = m["ruler_h"]
     track_h = m["track_h"]
     track_gap = m["track_gap"]
     line_bottom_pad = m["line_bottom_pad"]
-    font_sz = m["font_sz"]
     ann_font_sz = m["ann_font_sz"]
+    lbl_fsz = max(6.5, min(11.0, 7.5 * opts.size_scale))
+    # Guarantee vertical clearance between ruler number baseline and tick tops/ruler line
+    tick_max_h = max(5.0, 7.5 * max(0.8, opts.size_scale))
+    ruler_h = max(m["ruler_h"], lbl_fsz + tick_max_h + 7.0)
 
     block_sz = max(1, int(opts.block_size))
     rpl = max(block_sz, (max(block_sz, int(opts.residues_per_line)) // block_sz) * block_sz)
@@ -321,26 +324,30 @@ def _build_sequence_scene(
         line_start_1 = line_start_0 + 1
         line_end_1 = line_end_0
 
-        ruler_base = cur_y + ruler_h - 3.0
+        tick_top_y = cur_y + lbl_fsz + 3.0
+        th_10 = max(5.0, 7.5 * max(0.8, opts.size_scale))
+        th_5 = max(3.5, 4.5 * max(0.8, opts.size_scale))
+        th_1 = max(2.0, 2.0 * max(0.8, opts.size_scale))
+        ruler_base = tick_top_y + th_10
         tick_count = line_count if line_count > 0 else 1
         scene.lines.append((base_x(0), ruler_base, base_x(tick_count - 1) + char_w, ruler_base, "#78909c", 0.9, False))
 
         last_label_right_x = -1e9
+        lbl_y = cur_y + lbl_fsz
         for off in range(line_count):
             pos_1 = line_start_0 + off + 1
             cx = base_x(off) + char_w / 2.0
             if pos_1 % 10 == 0:
                 lbl_txt = str(pos_1)
-                lbl_fsz = max(6.5, min(11.0, 7.5 * opts.size_scale))
-                est_w = len(lbl_txt) * lbl_fsz * 0.62 + 4.0
+                est_w = len(lbl_txt) * lbl_fsz * 0.65 + 4.0
                 if (cx - est_w / 2.0) > last_label_right_x:
-                    scene.texts.append((cx, cur_y + 9.0, lbl_txt, lbl_fsz, "#263238", "middle", False))
+                    scene.texts.append((cx, lbl_y, lbl_txt, lbl_fsz, "#263238", "middle", False))
                     last_label_right_x = cx + est_w / 2.0
-                th = 7.5 * max(0.8, opts.size_scale)
+                th = th_10
             elif pos_1 % 5 == 0:
-                th = 4.5 * max(0.8, opts.size_scale)
+                th = th_5
             else:
-                th = 2.0 * max(0.8, opts.size_scale)
+                th = th_1
             scene.lines.append((cx, ruler_base - th, cx, ruler_base, "#546e7a", 0.8, False))
 
         cur_y = ruler_base + 4.0

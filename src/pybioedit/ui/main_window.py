@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import filedialog, messagebox, ttk
 
 from ..aligners import find_aligner_executable, get_external_bin_dir, run_cli_aligner
@@ -1592,6 +1593,12 @@ class PyBioEditWindow(tk.Toplevel):
         thresh = self.threshold_var.get()
         font_sz = max(7, min(16, self.cell_h - 9))
         seq_font = (prefs.font_family, font_sz, "bold")
+        try:
+            measured_glyph_w = float(tkfont.Font(root=self.canvas, font=seq_font).measure("W"))
+        except Exception:
+            measured_glyph_w = font_sz * 0.75
+        min_letter_w = max(8.0, measured_glyph_w + 4.0, font_sz * 0.85 + 3.0)
+        eff_cell_w = max(float(self.cell_w), min_letter_w)
         ui_font = ("TkDefaultFont", 9)
 
         ref_idx = (
@@ -1614,12 +1621,12 @@ class PyBioEditWindow(tk.Toplevel):
 
             chunk_step = self.chunk_cols_per_block()
             for c_idx in range(self.scroll_x, end_col):
-                x0 = self.name_col_w + (c_idx - self.scroll_x) * self.cell_w
+                x0 = self.name_col_w + (c_idx - self.scroll_x) * eff_cell_w
                 if c_idx > 0 and c_idx % 10 == 0 and c_idx % chunk_step != 0:
                     self.canvas.create_line(x0, 0, x0, self.header_h, fill="#90a4ae", width=1)
                 elif c_idx > 0 and c_idx % chunk_step == 0:
                     self.canvas.create_line(x0, 0, x0, ch, fill="#546e7a", width=1.5, dash=(3, 2))
-                x1 = x0 + self.cell_w
+                x1 = x0 + eff_cell_w
                 ch_val = rec.seq[c_idx] if c_idx < len(rec) else " "
                 disp_ch = ch_val
 
@@ -1682,8 +1689,8 @@ class PyBioEditWindow(tk.Toplevel):
             vis_c0 = max(self.scroll_x, b_c0)
             vis_c1 = min(end_col - 1, b_c1)
             if vis_r0 <= vis_r1 and vis_c0 <= vis_c1:
-                fx0 = self.name_col_w + (vis_c0 - self.scroll_x) * self.cell_w
-                fx1 = self.name_col_w + (vis_c1 + 1 - self.scroll_x) * self.cell_w
+                fx0 = self.name_col_w + (vis_c0 - self.scroll_x) * eff_cell_w
+                fx1 = self.name_col_w + (vis_c1 + 1 - self.scroll_x) * eff_cell_w
                 fy0 = self.header_h + (vis_r0 - self.scroll_y) * self.cell_h
                 fy1 = self.header_h + (vis_r1 + 1 - self.scroll_y) * self.cell_h
                 self.canvas.create_rectangle(
@@ -1720,8 +1727,8 @@ class PyBioEditWindow(tk.Toplevel):
             self.name_col_w, 0, cw, self.header_h, fill=ui_theme["header_bg"], outline=ui_theme["splitter_fg"]
         )
         for c_idx in range(self.scroll_x, end_col):
-            x0 = self.name_col_w + (c_idx - self.scroll_x) * self.cell_w
-            x1 = x0 + self.cell_w
+            x0 = self.name_col_w + (c_idx - self.scroll_x) * eff_cell_w
+            x1 = x0 + eff_cell_w
             if blk_sel is not None and blk_sel[2] <= c_idx <= blk_sel[3]:
                 self.canvas.create_rectangle(
                     x0, 1, x1, self.header_h - 1, fill="#ffe082", outline=""

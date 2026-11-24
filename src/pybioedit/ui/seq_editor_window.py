@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import colorchooser, messagebox, ttk
 from typing import Callable
 
@@ -1367,9 +1368,18 @@ class SequenceEditorWindow(tk.Toplevel):
             palette = NUC_COLORS if self.seq_type_var.get() == "DNA" else AA_COLORS
         font_sz = max(8, min(14, self.seq_h - 8))
         seq_font = ("Courier New", font_sz, "bold")
+        try:
+            measured_w = float(tkfont.Font(root=self.canvas, font=seq_font).measure("W"))
+        except Exception:
+            measured_w = font_sz * 0.75
+        eff_char_w = max(float(self.char_w), measured_w + 4.0, font_sz * 0.85 + 3.0)
         ruler_font = ("TkDefaultFont", 8)
         pos_font = ("Courier New", 9, "bold")
         ann_font = ("TkDefaultFont", 8, "bold")
+
+        def line_bx(off: int) -> float:
+            blk = off // self.BLOCK_SIZE
+            return self.left_margin + off * eff_char_w + blk * self.block_gap
 
         rpl = self._effective_residues_per_line()
         num_blocks = max(1, rpl // self.BLOCK_SIZE)
@@ -1380,7 +1390,7 @@ class SequenceEditorWindow(tk.Toplevel):
 
         content_w = (
             self.left_margin
-            + rpl * self.char_w
+            + rpl * eff_char_w
             + (num_blocks - 1) * self.block_gap
             + self.right_margin
         )
@@ -1397,15 +1407,15 @@ class SequenceEditorWindow(tk.Toplevel):
             ruler_top = cur_y
             ruler_base = ruler_top + self.ruler_h - 3
             tick_count = line_count if line_count > 0 else 1
-            first_x = self._base_x_on_line(0)
-            last_x = self._base_x_on_line(tick_count - 1) + self.char_w
+            first_x = line_bx(0)
+            last_x = line_bx(tick_count - 1) + eff_char_w
             self.canvas.create_line(
                 first_x, ruler_base, last_x, ruler_base, fill="#78909c", width=1
             )
 
             for offset in range(line_count):
                 pos_1 = line_start_0 + offset + 1
-                cx = self._base_x_on_line(offset) + self.char_w / 2.0
+                cx = line_bx(offset) + eff_char_w / 2.0
                 if pos_1 % 10 == 0:
                     tick_h = 9
                     self.canvas.create_text(
@@ -1449,9 +1459,9 @@ class SequenceEditorWindow(tk.Toplevel):
                     vis_feat_s = max(line_start_1, feat_start_1)
                     vis_feat_e = min(line_end_1, feat_end_1)
                     if len(segs) > 1 and vis_feat_s <= vis_feat_e:
-                        conn_x0 = self._base_x_on_line(vis_feat_s - line_start_1)
+                        conn_x0 = line_bx(vis_feat_s - line_start_1)
                         conn_x1 = (
-                            self._base_x_on_line(vis_feat_e - line_start_1) + self.char_w
+                            line_bx(vis_feat_e - line_start_1) + eff_char_w
                         )
                         mid_ty = (ty0 + ty1) / 2.0
                         self.canvas.create_line(
@@ -1483,8 +1493,8 @@ class SequenceEditorWindow(tk.Toplevel):
                             sub_s_1 = line_start_1 + off_s
                             sub_e_1 = line_start_1 + block_end_off
 
-                            bx0 = self._base_x_on_line(off_s)
-                            bx1 = self._base_x_on_line(block_end_off) + self.char_w
+                            bx0 = line_bx(off_s)
+                            bx1 = line_bx(block_end_off) + eff_char_w
 
                             is_true_left_end = sub_s_1 == feat_start_1
                             is_true_right_end = sub_e_1 == feat_end_1
@@ -1528,8 +1538,8 @@ class SequenceEditorWindow(tk.Toplevel):
                                 and feat_start_1 <= left_block_end_1
                                 and feat_end_1 >= right_block_start_1
                             ):
-                                gx0 = self._base_x_on_line((b_idx + 1) * self.BLOCK_SIZE - 1) + self.char_w
-                                gx1 = self._base_x_on_line((b_idx + 1) * self.BLOCK_SIZE)
+                                gx0 = line_bx((b_idx + 1) * self.BLOCK_SIZE - 1) + eff_char_w
+                                gx1 = line_bx((b_idx + 1) * self.BLOCK_SIZE)
                                 self._draw_interblock_chevron(
                                     gx0, gx1, ty0, ty1, ann.strand, feat_color
                                 )
@@ -1554,8 +1564,8 @@ class SequenceEditorWindow(tk.Toplevel):
             for offset in range(line_count):
                 idx = line_start_0 + offset
                 ch_val = seq[idx]
-                x0 = self._base_x_on_line(offset)
-                x1 = x0 + self.char_w
+                x0 = line_bx(offset)
+                x1 = x0 + eff_char_w
 
                 in_sel = (
                     self.selection is not None
@@ -1577,7 +1587,7 @@ class SequenceEditorWindow(tk.Toplevel):
                 )
 
             if line_count > 0:
-                back_x = self._base_x_on_line(line_count - 1) + self.char_w + 10
+                back_x = line_bx(line_count - 1) + eff_char_w + 10
                 self.canvas.create_text(
                     back_x,
                     mid_seq_y,
@@ -1593,9 +1603,9 @@ class SequenceEditorWindow(tk.Toplevel):
                 eff_cursor = min(n - 1, self.cursor_pos)
                 if line_start_0 <= eff_cursor < line_end_0:
                     off = eff_cursor - line_start_0
-                    cx0 = self._base_x_on_line(off)
+                    cx0 = line_bx(off)
                     self.canvas.create_rectangle(
-                        cx0, seq_y0, cx0 + self.char_w, seq_y1, outline="#ff6d00", width=2
+                        cx0, seq_y0, cx0 + eff_char_w, seq_y1, outline="#ff6d00", width=2
                     )
             else:
                 if line_start_0 <= self.cursor_pos <= line_end_0:
@@ -1604,9 +1614,9 @@ class SequenceEditorWindow(tk.Toplevel):
                         pass  # Drawn at start of next line
                     else:
                         caret_x = (
-                            self._base_x_on_line(off)
+                            line_bx(off)
                             if off < rpl
-                            else (self._base_x_on_line(off - 1) + self.char_w)
+                            else (line_bx(off - 1) + eff_char_w)
                         )
                         self.canvas.create_line(
                             caret_x,
@@ -1716,8 +1726,8 @@ class SequenceEditorWindow(tk.Toplevel):
         best_idx = start_0
         best_dist = float("inf")
         for off in range(count):
-            bx0 = self._base_x_on_line(off)
-            bx1 = bx0 + self.char_w
+            bx0 = line_bx(off)
+            bx1 = bx0 + eff_char_w
             if bx0 <= cx <= bx1:
                 if for_caret and self.edit_mode_var.get() == "insert":
                     return start_0 + off + (1 if (cx - bx0) >= self.char_w / 2.0 else 0)
@@ -1729,7 +1739,7 @@ class SequenceEditorWindow(tk.Toplevel):
                 best_idx = start_0 + off
 
         if for_caret and self.edit_mode_var.get() == "insert":
-            last_x1 = self._base_x_on_line(count - 1) + self.char_w
+            last_x1 = line_bx(count - 1) + eff_char_w
             if cx >= last_x1:
                 return end_0
         return best_idx
