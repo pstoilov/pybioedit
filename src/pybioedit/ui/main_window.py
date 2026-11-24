@@ -28,6 +28,7 @@ from ..models import (
 )
 from ..models import SequenceAnnotation
 from ..tools import create_default_tool_registry
+from .contig_dialog import ContigAssemblyDialog
 from .plasmid_map_window import PlasmidMapWindow
 from .sequence_print_window import SequencePrintExportWindow
 from .preferences_dialog import PreferencesDialog
@@ -810,6 +811,10 @@ class PyBioEditWindow(tk.Toplevel):
             label="Export Sequence Graphic (SVG/PDF/PNG)...",
             command=self.open_sequence_print_export,
             accelerator=self._accel("seq.plasmid_map"),
+        )
+        seq_m.add_command(
+            label="Contig Assembly (OLC)...",
+            command=self.open_contig_assembler,
         )
         seq_m.add_command(
             label="Toggle Linear / Circular Topology",
@@ -2492,6 +2497,12 @@ class PyBioEditWindow(tk.Toplevel):
             seq_type=seq_type,
             on_close_callback=_on_editor_closed,
         )
+
+    def open_contig_assembler(
+        self, initial_records: list[SequenceRecord] | None = None
+    ) -> ContigAssemblyDialog:
+        recs = initial_records if initial_records is not None else self.records
+        return ContigAssemblyDialog(self, initial_records=recs)
 
     def open_sequence_print_export(self, row: int | None = None) -> SequencePrintExportWindow | None:
         if not self.records:
