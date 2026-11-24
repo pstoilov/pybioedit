@@ -11,6 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from ..aligners import find_aligner_executable, get_external_bin_dir, run_cli_aligner
 from ..config.keybindings import DEFAULT_KEYBINDINGS, format_shortcut_display
+from ..config.hidpi import apply_hidpi_scaling
 from ..config.preferences import UserPreferences, load_preferences
 from ..io.alignment_io import (
     format_fasta,
@@ -482,6 +483,7 @@ class PyBioEditSession:
         self.preferences: UserPreferences = (
             preferences.clone() if preferences is not None else load_preferences()
         )
+        apply_hidpi_scaling(self.root, ui_scale=self.preferences.ui_scale, auto_hidpi=self.preferences.auto_hidpi)
         self.tool_registry = create_default_tool_registry()
         self.windows: list[PyBioEditWindow] = []
         self._clipboard_records: list[SequenceRecord] = []
@@ -490,6 +492,7 @@ class PyBioEditSession:
     def apply_preferences(self, prefs: UserPreferences) -> None:
         """Update active session preferences and refresh all open alignment windows."""
         self.preferences = prefs.clone()
+        apply_hidpi_scaling(self.root, ui_scale=self.preferences.ui_scale, auto_hidpi=self.preferences.auto_hidpi)
         for win in list(self.windows):
             if win.winfo_exists():
                 win.apply_preferences(self.preferences)
@@ -3270,6 +3273,7 @@ class PyBioEditWindow(tk.Toplevel):
 
     def apply_preferences(self, prefs: UserPreferences) -> None:
         """Apply updated UserPreferences to this window's layout, colors, menus, and keybindings."""
+        apply_hidpi_scaling(self.session.root, ui_scale=prefs.ui_scale, auto_hidpi=prefs.auto_hidpi)
         self.cell_w = prefs.default_cell_w
         self.cell_h = prefs.default_cell_h
         self.shade_var.set(prefs.default_shade_mode)

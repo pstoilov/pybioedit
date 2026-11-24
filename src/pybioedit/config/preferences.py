@@ -44,6 +44,8 @@ class UserPreferences:
     ui_theme: str = "Classic Light"
     font_family: str = "Courier New"
     font_size: int = 10
+    ui_scale: float = 1.0
+    auto_hidpi: bool = True
     default_cell_w: int = 14
     default_cell_h: int = 22
     default_shade_mode: str = "Color"
@@ -96,6 +98,8 @@ class UserPreferences:
             ui_theme=self.ui_theme,
             font_family=self.font_family,
             font_size=self.font_size,
+            ui_scale=self.ui_scale,
+            auto_hidpi=self.auto_hidpi,
             default_cell_w=self.default_cell_w,
             default_cell_h=self.default_cell_h,
             default_shade_mode=self.default_shade_mode,
@@ -134,6 +138,10 @@ class UserPreferences:
             prefs.font_family = data["font_family"].strip()
         if isinstance(data.get("font_size"), int):
             prefs.font_size = max(7, min(20, data["font_size"]))
+        if isinstance(data.get("ui_scale"), (int, float)):
+            prefs.ui_scale = max(0.75, min(3.0, float(data["ui_scale"])))
+        if isinstance(data.get("auto_hidpi"), bool):
+            prefs.auto_hidpi = data["auto_hidpi"]
         if isinstance(data.get("default_cell_w"), int):
             prefs.default_cell_w = max(8, min(28, data["default_cell_w"]))
         if isinstance(data.get("default_cell_h"), int):
