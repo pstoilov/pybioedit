@@ -1,6 +1,12 @@
 """Unified third-party local CLI and remote web API tool plugins."""
 
 from .aligners import MultipleAlignerTool, find_aligner_executable, get_external_bin_dir, run_cli_aligner
+from .contig_assembler import (
+    assemble_contigs,
+    build_consensus_from_aligned_records,
+    compute_pairwise_overlaps,
+    find_best_overlap,
+)
 from .base import (
     BaseLocalTool,
     BaseToolPlugin,
@@ -46,6 +52,10 @@ def create_default_tool_registry() -> ToolRegistry:
 
 __all__ = [
     "BaseLocalTool",
+    "assemble_contigs",
+    "build_consensus_from_aligned_records",
+    "compute_pairwise_overlaps",
+    "find_best_overlap",
     "BaseToolPlugin",
     "HAS_PRIMER3_PY",
     "LocalBlastTool",

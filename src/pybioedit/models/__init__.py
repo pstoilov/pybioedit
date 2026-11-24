@@ -2,6 +2,7 @@
 
 from .analysis import OrfResult, compute_consensus, compute_shannon_entropy, find_six_frame_orfs
 from .chromatogram import ChromatogramData
+from .contig import AssembledContig, ContigAssemblyConfig, ContigAssemblyResult, OverlapEdge
 from .map_layout import (
     CircularMapLayout,
     LinearFeatureBox,
@@ -24,7 +25,11 @@ from .sequence import (
 
 __all__ = [
     "COMMON_RESTRICTION_ENZYMES",
+    "AssembledContig",
     "ChromatogramData",
+    "ContigAssemblyConfig",
+    "ContigAssemblyResult",
+    "OverlapEdge",
     "CircularMapLayout",
     "LinearFeatureBox",
     "LinearMapLayout",
