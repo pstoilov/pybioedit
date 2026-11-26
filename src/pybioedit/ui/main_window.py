@@ -1582,6 +1582,10 @@ class PyBioEditWindow(tk.Toplevel):
         font_sz = max(7, min(16, self.cell_h - 9))
         seq_font = (prefs.font_family, font_sz, "bold")
         ui_font = ("TkDefaultFont", 9)
+        try:
+            ui_font_obj = tkfont.Font(root=self.canvas, font=ui_font)
+        except Exception:
+            ui_font_obj = None
 
         ref_idx = (
             self.reference_row
@@ -1761,13 +1765,8 @@ class PyBioEditWindow(tk.Toplevel):
             circ_tag = " [O]" if rec.is_circular else ""
             aa_tag = " [AA]" if rec.is_toggled_protein else ""
             ann_tag = f" [{len(rec.annotations)}]" if rec.annotations else ""
-            max_label_chars = max(4, (self.name_col_w - 16) // 7)
             full_label = f"{ref_tag}{prefix}{rec.name}{circ_tag}{aa_tag}{ann_tag}"
-            label = (
-                full_label
-                if len(full_label) <= max_label_chars
-                else full_label[: max(1, max_label_chars - 1)] + "…"
-            )
+            label = self._fit_text_to_width(full_label, ui_font_obj, max(24.0, self.name_col_w - 16.0))
             text_color = (
                 "#b71c1c"
                 if rec.locked
@@ -1804,11 +1803,12 @@ class PyBioEditWindow(tk.Toplevel):
         self.canvas.create_text(
             8, 12, anchor=tk.W, text=f"Sequences: {total_rows}", font=("TkDefaultFont", 9, "bold")
         )
-        cons_label = (
-            f"Ref: {ref_rec.name[:16]}"
+        raw_cons_label = (
+            f"Ref: {ref_rec.name}"
             if (shade_mode == "dots" and ref_rec is not None)
             else "Consensus"
         )
+        cons_label = self._fit_text_to_width(raw_cons_label, ui_font_obj, max(24.0, self.name_col_w - 16.0))
         self.canvas.create_text(
             8, 34, anchor=tk.W, text=cons_label, font=("TkDefaultFont", 9, "italic"), fill="#1a237e"
         )
@@ -1929,6 +1929,37 @@ class PyBioEditWindow(tk.Toplevel):
         self.cell_w = max(8, min(28, self.cell_w + delta))
         self.cell_h = max(14, min(36, self.cell_h + delta))
         self.redraw()
+
+    def _fit_text_to_width(
+        self, text: str, font_obj: tkfont.Font | None, max_px: float
+    ) -> str:
+        """Truncate `text` with an ellipsis so its rendered pixel width fits within `max_px`."""
+        if not text:
+            return ""
+        limit = max(16.0, float(max_px))
+        if font_obj is None:
+            max_chars = max(3, int(limit // 8.5))
+            return text if len(text) <= max_chars else text[: max(1, max_chars - 1)] + "…"
+        try:
+            if font_obj.measure(text) <= limit:
+                return text
+            ell = "…"
+            ell_w = font_obj.measure(ell)
+            if ell_w >= limit:
+                return ell
+            lo, hi = 1, len(text)
+            best = 1
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                if font_obj.measure(text[:mid]) + ell_w <= limit:
+                    best = mid
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            return text[:best] + ell
+        except Exception:
+            max_chars = max(3, int(limit // 8.5))
+            return text if len(text) <= max_chars else text[: max(1, max_chars - 1)] + "…"
 
     def _effective_cell_w(self) -> float:
         font_sz = max(7, min(16, self.cell_h - 9))
