@@ -17,6 +17,7 @@ from ..constants import (
 )
 from ..models import SequenceAnnotation, SequenceRecord
 from ..config.preferences import load_preferences
+from ..controllers import SequenceEditorController
 from ..tools import Primer3Tool
 from .plasmid_map_window import PlasmidMapWindow
 from .toolbar_icons import CompactToolbarManager
@@ -548,7 +549,8 @@ class SequenceEditorWindow(tk.Toplevel):
         on_close_callback: Callable[[SequenceRecord], None] | None = None,
     ):
         super().__init__(parent)
-        self.record = record.clone()
+        self.controller = SequenceEditorController(record)
+        self.record = self.controller.record
         self._initial_signature = (
             self.record.name,
             list(self.record.seq),
@@ -557,8 +559,8 @@ class SequenceEditorWindow(tk.Toplevel):
         self.on_close_callback = on_close_callback
         self._closed = False
 
-        self.undo_stack: list[tuple[list[str], list[SequenceAnnotation]]] = []
-        self.redo_stack: list[tuple[list[str], list[SequenceAnnotation]]] = []
+        self.undo_stack = self.controller.undo_stack
+        self.redo_stack = self.controller.redo_stack
 
         self.seq_type_var = tk.StringVar(
             value="AA" if (record.is_toggled_protein or seq_type == "AA") else "DNA"

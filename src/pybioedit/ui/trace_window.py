@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from ..constants import TRACE_COLORS
 from ..io.trace_io import encode_scf_v3, load_chromatogram_file
+from ..controllers import TraceController
 from ..models import ChromatogramData, SequenceRecord
 from .toolbar_icons import CompactToolbarManager
 
@@ -42,7 +43,8 @@ class ChromatogramWindow(tk.Toplevel):
     def __init__(self, parent: PyBioEditWindow, chrom: ChromatogramData):
         super().__init__(parent)
         self.app = parent
-        self.chrom = chrom
+        self.controller = TraceController(chrom)
+        self.chrom = self.controller.chrom
         self.title(f"Sanger Trace & Peak Editor — {chrom.name}")
         self.geometry("1160x540")
         self.minsize(820, 420)
