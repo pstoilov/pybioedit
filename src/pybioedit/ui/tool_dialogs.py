@@ -18,6 +18,12 @@ from ..tools.base import (
     ToolJobResult,
     ToolJobSpec,
 )
+from ..tools.local_blast import BlastHspDetail, parse_blast_xml_hsp_details
+from ..tools.remote.ncbi_blast import (
+    HttpRequester,
+    fetch_ncbi_subject_record,
+    fetch_ncbi_subject_records,
+)
 
 
 class ToolParameterDialog(tk.Toplevel):
@@ -375,6 +381,238 @@ class ToolParameterDialog(tk.Toplevel):
         self.destroy()
 
 
+def format_blast_hsp_alignment(hsp: BlastHspDetail, width: int = 60) -> str:
+    """Format a BLAST HSP pairwise alignment into wrapped Query/Midline/Subject blocks."""
+    qseq = hsp.qseq or ""
+    hseq = hsp.hseq or ""
+    mid = hsp.midline or ""
+    total_len = max(len(qseq), len(hseq), len(mid))
+    if total_len == 0:
+        return "(No pairwise alignment sequence data available in BLAST XML.)"
+
+    qseq = qseq.ljust(total_len)
+    hseq = hseq.ljust(total_len)
+    mid = mid.ljust(total_len)
+
+    q_step = -1 if hsp.q_from > hsp.q_to else 1
+    h_step = -1 if hsp.h_from > hsp.h_to else 1
+    q_cur = hsp.q_from
+    h_cur = hsp.h_from
+
+    block_w = max(20, int(width))
+    lines: list[str] = []
+    for offset in range(0, total_len, block_w):
+        q_chunk = qseq[offset : offset + block_w]
+        m_chunk = mid[offset : offset + block_w]
+        h_chunk = hseq[offset : offset + block_w]
+
+        q_non_gap = sum(1 for ch in q_chunk if ch not in ("-", " "))
+        h_non_gap = sum(1 for ch in h_chunk if ch not in ("-", " "))
+
+        q_start = q_cur
+        q_end = q_cur + q_step * max(0, q_non_gap - 1) if q_non_gap > 0 else q_cur
+        h_start = h_cur
+        h_end = h_cur + h_step * max(0, h_non_gap - 1) if h_non_gap > 0 else h_cur
+
+        lines.append(f"Query  {q_start:>7d}  {q_chunk}  {q_end}")
+        lines.append(f"       {'':>7s}  {m_chunk}")
+        lines.append(f"Sbjct  {h_start:>7d}  {h_chunk}  {h_end}")
+        lines.append("")
+
+        if q_non_gap > 0:
+            q_cur = q_end + q_step
+        if h_non_gap > 0:
+            h_cur = h_end + h_step
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+class BlastAlignmentViewerDialog(tk.Toplevel):
+    """Scrollable pairwise Query-Subject alignment viewer with annotated subject retrieval."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        hsp: BlastHspDetail,
+        program: str = "blastn",
+        preferences: UserPreferences | None = None,
+        on_open_new_records: Callable[[list[SequenceRecord], str], None] | None = None,
+        on_append_records: Callable[[list[SequenceRecord]], None] | None = None,
+        requester: HttpRequester | None = None,
+    ):
+        super().__init__(parent)
+        self.hsp = hsp
+        self.program = program
+        self.preferences = preferences
+        self.on_open_new_records = on_open_new_records
+        self.on_append_records = on_append_records
+        self._requester = requester
+        self._fetching = False
+
+        acc_label = hsp.hit_accession or hsp.hit_id or "Subject"
+        self.title(f"BLAST Alignment — {hsp.query_name} vs {acc_label}")
+        self.geometry("820x460")
+        self.minsize(640, 320)
+
+        header = ttk.Frame(self, padding=(10, 8))
+        header.pack(side=tk.TOP, fill=tk.X)
+        ttk.Label(
+            header,
+            text=f"Subject: {acc_label} — {hsp.hit_def[:100]}",
+            font=("TkDefaultFont", 9, "bold"),
+        ).pack(anchor=tk.W)
+        ttk.Label(
+            header,
+            text=(
+                f"Query: {hsp.query_name} ({hsp.q_from}..{hsp.q_to})  |  "
+                f"Subject Span: {hsp.h_from}..{hsp.h_to} ({hsp.strand})  |  "
+                f"Identity: {hsp.pct_identity:.1f}% ({hsp.identity}/{hsp.align_len})  |  "
+                f"E-value: {hsp.evalue:.2e}  |  Bit Score: {hsp.bit_score:.1f}"
+            ),
+        ).pack(anchor=tk.W, pady=(2, 0))
+
+        body = ttk.Frame(self, padding=(10, 4))
+        body.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+
+        self.aln_text = tk.Text(
+            body,
+            font=("Courier New", 10),
+            bg="#f8f9fa",
+            wrap=tk.NONE,
+        )
+        vbar = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self.aln_text.yview)
+        hbar = ttk.Scrollbar(body, orient=tk.HORIZONTAL, command=self.aln_text.xview)
+        self.aln_text.configure(yscrollcommand=vbar.set, xscrollcommand=hbar.set)
+        self.aln_text.grid(row=0, column=0, sticky="nsew")
+        vbar.grid(row=0, column=1, sticky="ns")
+        hbar.grid(row=1, column=0, sticky="ew")
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+
+        self.aln_text.insert("1.0", format_blast_hsp_alignment(hsp))
+        self.aln_text.configure(state=tk.DISABLED)
+
+        self.status_var = tk.StringVar(value="Ready")
+        ttk.Label(
+            self,
+            textvariable=self.status_var,
+            relief=tk.SUNKEN,
+            anchor=tk.W,
+            padding=(8, 3),
+        ).pack(side=tk.BOTTOM, fill=tk.X)
+
+        actions = ttk.Frame(self, padding=(10, 6))
+        actions.pack(side=tk.BOTTOM, fill=tk.X)
+
+        self.retrieve_new_btn = ttk.Button(
+            actions,
+            text="Retrieve Annotated Subject (New Window)",
+            command=lambda: self.retrieve_annotated_subject(open_in_new_window=True),
+        )
+        self.retrieve_new_btn.pack(side=tk.LEFT, padx=(0, 6))
+
+        if self.on_append_records is not None:
+            self.retrieve_append_btn = ttk.Button(
+                actions,
+                text="Retrieve & Append to Alignment",
+                command=lambda: self.retrieve_annotated_subject(open_in_new_window=False),
+            )
+            self.retrieve_append_btn.pack(side=tk.LEFT, padx=(0, 6))
+        else:
+            self.retrieve_append_btn = None
+
+        ttk.Button(actions, text="Copy Alignment", command=self._copy_alignment).pack(
+            side=tk.LEFT, padx=(0, 6)
+        )
+        ttk.Button(actions, text="Close", width=10, command=self.destroy).pack(side=tk.RIGHT)
+
+    def _copy_alignment(self) -> None:
+        text = self.aln_text.get("1.0", tk.END)
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.status_var.set("Copied pairwise alignment to clipboard.")
+
+    def _set_fetching_state(self, busy: bool) -> None:
+        self._fetching = busy
+        state = tk.DISABLED if busy else tk.NORMAL
+        try:
+            self.retrieve_new_btn.configure(state=state)
+            if self.retrieve_append_btn is not None:
+                self.retrieve_append_btn.configure(state=state)
+        except tk.TclError:
+            pass
+
+    def _deliver_fetched_record(self, rec: SequenceRecord, open_in_new_window: bool) -> None:
+        self._set_fetching_state(False)
+        title = f"NCBI Subject: {rec.name}"
+        if open_in_new_window and self.on_open_new_records is not None:
+            self.on_open_new_records([rec], title)
+            self.status_var.set(
+                f"Retrieved {rec.name} ({len(rec.annotations)} annotation(s)) into new window."
+            )
+        elif self.on_append_records is not None:
+            self.on_append_records([rec])
+            self.status_var.set(
+                f"Retrieved {rec.name} ({len(rec.annotations)} annotation(s)) and appended to alignment."
+            )
+        elif self.on_open_new_records is not None:
+            self.on_open_new_records([rec], title)
+            self.status_var.set(
+                f"Retrieved {rec.name} ({len(rec.annotations)} annotation(s)) into new window."
+            )
+
+    def retrieve_annotated_subject(
+        self,
+        open_in_new_window: bool = True,
+        requester: HttpRequester | None = None,
+        sync: bool = False,
+    ) -> SequenceRecord | None:
+        """Fetch the full annotated subject sequence from NCBI EFetch and add the BLAST hit annotation."""
+        if self._fetching:
+            return None
+        req_fn = requester or self._requester
+        acc = self.hsp.hit_accession or self.hsp.hit_id or "Subject"
+        self._set_fetching_state(True)
+        self.status_var.set(f"Retrieving annotated subject {acc} from NCBI...")
+
+        if sync:
+            try:
+                rec = fetch_ncbi_subject_record(
+                    self.hsp,
+                    program=self.program,
+                    prefs=self.preferences,
+                    requester=req_fn,
+                )
+                self._deliver_fetched_record(rec, open_in_new_window)
+                return rec
+            except Exception as exc:
+                self._set_fetching_state(False)
+                self.status_var.set(f"Retrieval failed: {exc}")
+                messagebox.showerror("NCBI Retrieval Failed", str(exc), parent=self)
+                return None
+
+        def worker() -> None:
+            try:
+                rec = fetch_ncbi_subject_record(
+                    self.hsp,
+                    program=self.program,
+                    prefs=self.preferences,
+                    requester=req_fn,
+                )
+                if self.winfo_exists():
+                    self.after(0, lambda r=rec: self._deliver_fetched_record(r, open_in_new_window))
+            except Exception as exc:
+                if self.winfo_exists():
+                    def _on_err(msg=str(exc)) -> None:
+                        self._set_fetching_state(False)
+                        self.status_var.set(f"Retrieval failed: {msg}")
+                        messagebox.showerror("NCBI Retrieval Failed", msg, parent=self)
+                    self.after(0, _on_err)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return None
+
+
 class ToolJobRunnerDialog(tk.Toplevel):
     """Non-blocking background job monitor with cancellation, tabular output, and import actions."""
 
@@ -399,6 +637,8 @@ class ToolJobRunnerDialog(tk.Toplevel):
         self._cancel_event = threading.Event()
         self.job_result: ToolJobResult | None = None
         self._tree: ttk.Treeview | None = None
+        self._blast_hsps: list[BlastHspDetail] = []
+        self._subject_fetching: bool = False
 
         self.title(f"PyBioEdit — {plugin.display_name}")
         self.geometry("920x480")
@@ -515,6 +755,20 @@ class ToolJobRunnerDialog(tk.Toplevel):
             self.table_container.rowconfigure(0, weight=1)
             self.table_container.columnconfigure(0, weight=1)
 
+            if self.plugin.tool_id in ("ncbi_blast", "blastn") and result.raw_stdout:
+                try:
+                    evalue = float(self.spec.params.get("evalue", 1e-3))
+                    min_id = float(self.spec.params.get("min_identity", 0.0))
+                    self._blast_hsps = parse_blast_xml_hsp_details(
+                        result.raw_stdout,
+                        max_evalue=evalue,
+                        min_identity_pct=min_id,
+                    )
+                except Exception:
+                    self._blast_hsps = []
+                if self._blast_hsps:
+                    tree.bind("<Double-1>", lambda _e: self.open_selected_blast_alignment())
+
         total_anns = sum(len(v) for v in result.added_annotations.values())
         if total_anns > 0 and self.on_apply_annotations is not None:
             ttk.Button(
@@ -529,6 +783,19 @@ class ToolJobRunnerDialog(tk.Toplevel):
                 text="Export Primers/Probes as Sequences",
                 command=lambda: self._export_primer3_sequences(result),
             ).pack(side=tk.LEFT, padx=(0, 8))
+
+        if self._blast_hsps:
+            ttk.Button(
+                self.action_bar,
+                text="View Alignment...",
+                command=self.open_selected_blast_alignment,
+            ).pack(side=tk.LEFT, padx=(0, 8))
+            if self.plugin.tool_id == "ncbi_blast":
+                ttk.Button(
+                    self.action_bar,
+                    text="Retrieve Selected Subject(s)...",
+                    command=self.retrieve_selected_blast_subjects,
+                ).pack(side=tk.LEFT, padx=(0, 8))
 
         if result.columns and result.tabular_rows:
             ttk.Button(
@@ -672,3 +939,134 @@ class ToolJobRunnerDialog(tk.Toplevel):
             for row in result.tabular_rows:
                 writer.writerow(row)
         self.status_var.set(f"Exported results table to {path}.")
+
+    def _selected_blast_hsps(self) -> list[BlastHspDetail]:
+        if not self._blast_hsps:
+            return []
+        if self._tree is None:
+            return []
+        sel = self._tree.selection()
+        chosen: list[BlastHspDetail] = []
+        for iid in sel:
+            try:
+                idx = int(iid)
+            except ValueError:
+                continue
+            if 0 <= idx < len(self._blast_hsps):
+                chosen.append(self._blast_hsps[idx])
+        return chosen
+
+    def open_selected_blast_alignment(
+        self,
+        requester: HttpRequester | None = None,
+    ) -> BlastAlignmentViewerDialog | None:
+        """Open the pairwise Query-Subject alignment viewer for the selected BLAST hit."""
+        selected = self._selected_blast_hsps()
+        if not selected:
+            if not self._blast_hsps:
+                messagebox.showinfo(
+                    "No Alignment Data",
+                    "No BLAST HSP alignment data is available for this job.",
+                    parent=self,
+                )
+                return None
+            hsp = self._blast_hsps[0]
+        else:
+            hsp = selected[0]
+
+        program = str(self.spec.params.get("program") or "blastn").strip().lower()
+        return BlastAlignmentViewerDialog(
+            self,
+            hsp=hsp,
+            program=program,
+            preferences=self.preferences,
+            on_open_new_records=self.on_open_new_records,
+            on_append_records=self.on_append_records,
+            requester=requester,
+        )
+
+    def retrieve_selected_blast_subjects(
+        self,
+        open_in_new_window: bool = True,
+        requester: HttpRequester | None = None,
+        sync: bool = False,
+    ) -> list[SequenceRecord]:
+        """Retrieve annotated subject sequences for one or more selected BLAST hits."""
+        if self._subject_fetching:
+            return []
+        selected = self._selected_blast_hsps()
+        if not selected:
+            messagebox.showinfo(
+                "No Hit Selected",
+                "Select one or more BLAST result rows to retrieve their annotated subject sequences.",
+                parent=self,
+            )
+            return []
+
+        program = str(self.spec.params.get("program") or "blastn").strip().lower()
+        self._subject_fetching = True
+        self.status_var.set(f"Retrieving {len(selected)} selected subject sequence(s) from NCBI...")
+
+        def _deliver(recs: list[SequenceRecord]) -> None:
+            self._subject_fetching = False
+            if not recs:
+                self.status_var.set("No subject sequences retrieved.")
+                return
+            label = f"NCBI BLAST Subjects ({len(recs)})"
+            if open_in_new_window and self.on_open_new_records is not None:
+                self.on_open_new_records(recs, label)
+                self.status_var.set(
+                    f"Retrieved {len(recs)} annotated subject sequence(s) into a new window."
+                )
+            elif self.on_append_records is not None:
+                self.on_append_records(recs)
+                self.status_var.set(
+                    f"Retrieved {len(recs)} annotated subject sequence(s) and appended to alignment."
+                )
+            elif self.on_open_new_records is not None:
+                self.on_open_new_records(recs, label)
+                self.status_var.set(
+                    f"Retrieved {len(recs)} annotated subject sequence(s) into a new window."
+                )
+
+        if sync:
+            try:
+                recs = fetch_ncbi_subject_records(
+                    selected,
+                    program=program,
+                    prefs=self.preferences,
+                    requester=requester,
+                )
+                _deliver(recs)
+                return recs
+            except Exception as exc:
+                self._subject_fetching = False
+                self.status_var.set(f"Subject retrieval failed: {exc}")
+                messagebox.showerror("NCBI Retrieval Failed", str(exc), parent=self)
+                return []
+
+        def progress_cb(msg: str) -> None:
+            if self.winfo_exists():
+                self.after(0, lambda m=msg: self.status_var.set(m) if self.winfo_exists() else None)
+
+        def worker() -> None:
+            try:
+                recs = fetch_ncbi_subject_records(
+                    selected,
+                    program=program,
+                    prefs=self.preferences,
+                    requester=requester,
+                    progress_cb=progress_cb,
+                )
+                if self.winfo_exists():
+                    self.after(0, lambda r=recs: _deliver(r))
+            except Exception as exc:
+                if self.winfo_exists():
+                    def _on_err(msg=str(exc)) -> None:
+                        self._subject_fetching = False
+                        self.status_var.set(f"Subject retrieval failed: {msg}")
+                        messagebox.showerror("NCBI Retrieval Failed", msg, parent=self)
+                    self.after(0, _on_err)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return []
