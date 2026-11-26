@@ -14,6 +14,7 @@ from ..aligners import find_aligner_executable, get_external_bin_dir, run_cli_al
 from ..config.keybindings import DEFAULT_KEYBINDINGS, format_shortcut_display
 from .tk_hidpi import apply_hidpi_scaling
 from ..config.preferences import UserPreferences, load_preferences
+from ..controllers import AlignmentController
 from ..io.alignment_io import (
     format_fasta,
     parse_sequences,
@@ -572,8 +573,10 @@ class PyBioEditWindow(tk.Toplevel):
         self.records: list[SequenceRecord] = (
             [r.clone() for r in records] if records is not None else []
         )
-        self.undo_stack: list[list[SequenceRecord]] = []
-        self.redo_stack: list[list[SequenceRecord]] = []
+        self.controller = AlignmentController(records=self.records)
+        self.records = self.controller.records
+        self.undo_stack = self.controller.undo_stack
+        self.redo_stack = self.controller.redo_stack
 
         prefs = self.session.preferences
         self._font_zoom_offset = 0
@@ -1487,6 +1490,7 @@ class PyBioEditWindow(tk.Toplevel):
     def _apply_history_snapshot(self, snapshot: list[SequenceRecord]) -> None:
         self._cancel_inline_rename(redraw=False)
         self.records = [r.clone() for r in snapshot]
+        self.controller.records = self.records
         self.selected_rows = {
             r for r in self.selected_rows if 0 <= r < len(self.records)
         }
