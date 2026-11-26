@@ -576,6 +576,7 @@ class PyBioEditWindow(tk.Toplevel):
         self.redo_stack: list[list[SequenceRecord]] = []
 
         prefs = self.session.preferences
+        self._font_zoom_offset = 0
         self.cell_w = prefs.default_cell_w
         self.cell_h = prefs.default_cell_h
         self.name_col_w = 210
@@ -1577,11 +1578,16 @@ class PyBioEditWindow(tk.Toplevel):
         base_palette = nuc_palette if self.seq_type_var.get() == "DNA" else aa_palette
         shade_mode = self._normalized_shade_mode()
         thresh = self.threshold_var.get()
-        eff_cell_w = self._effective_cell_w()
+        base_pt = int(getattr(prefs, "font_size", 10))
+        zoom_offset = int(getattr(self, "_font_zoom_offset", 0))
+        font_sz = max(7, min(28, base_pt + zoom_offset))
+        eff_h = max(float(self.cell_h), font_sz + 9.0)
+        self._eff_cell_h = eff_h
+        eff_cell_w = self._effective_cell_w(font_sz=font_sz)
         self._eff_cell_w = eff_cell_w
-        font_sz = max(7, min(16, self.cell_h - 9))
         seq_font = (prefs.font_family, font_sz, "bold")
-        ui_font = ("TkDefaultFont", 9)
+        ui_pt = max(8, min(18, round(base_pt * 0.9)))
+        ui_font = ("TkDefaultFont", ui_pt)
 
         ref_idx = (
             self.reference_row
@@ -1927,8 +1933,9 @@ class PyBioEditWindow(tk.Toplevel):
             self._scroll_units(0, delta * 3)
 
     def zoom(self, delta: int) -> None:
-        self.cell_w = max(8, min(28, self.cell_w + delta))
-        self.cell_h = max(14, min(36, self.cell_h + delta))
+        self._font_zoom_offset = max(-5, min(10, int(getattr(self, "_font_zoom_offset", 0)) + int(delta)))
+        self.cell_w = max(8, min(36, self.cell_w + delta))
+        self.cell_h = max(14, min(42, self.cell_h + delta))
         self.redraw()
 
     def _truncate_text_to_px(self, text: str, font_spec: tuple, max_px: float) -> str:
@@ -1956,15 +1963,18 @@ class PyBioEditWindow(tk.Toplevel):
             max_chars = max(1, int(limit // 8.0))
             return text if len(text) <= max_chars else (text[: max(1, max_chars - 1)] + "…")
 
-    def _effective_cell_w(self) -> float:
-        font_sz = max(7, min(16, self.cell_h - 9))
-        font_fam = getattr(self.session.preferences, "font_family", "Courier New")
-        seq_font = (font_fam, font_sz, "bold")
+    def _effective_cell_w(self, font_sz: int | None = None) -> float:
+        prefs = getattr(self.session, "preferences", None)
+        base_pt = int(getattr(prefs, "font_size", 10))
+        zoom_offset = int(getattr(self, "_font_zoom_offset", 0))
+        sz = font_sz if font_sz is not None else max(7, min(28, base_pt + zoom_offset))
+        font_fam = getattr(prefs, "font_family", "Courier New")
+        seq_font = (font_fam, sz, "bold")
         try:
             measured_glyph_w = float(tkfont.Font(root=self.canvas, font=seq_font).measure("W"))
         except Exception:
-            measured_glyph_w = font_sz * 0.75
-        min_letter_w = max(8.0, measured_glyph_w + 4.0, font_sz * 0.85 + 3.0)
+            measured_glyph_w = sz * 0.75
+        min_letter_w = max(8.0, measured_glyph_w + 4.0, sz * 0.85 + 3.0)
         return max(float(self.cell_w), min_letter_w)
 
     def _canvas_to_cell(self, x: int, y: int) -> tuple[int, int] | None:

@@ -38,8 +38,8 @@ class PreferencesDialog(tk.Toplevel):
     ):
         super().__init__(parent)
         self.title("PyBioEdit — Preferences")
-        self.geometry("760x560")
-        self.minsize(680, 480)
+        self.geometry("820x640")
+        self.minsize(720, 560)
         self.transient(parent)
         self.grab_set()
 
@@ -49,16 +49,16 @@ class PreferencesDialog(tk.Toplevel):
         outer = ttk.Frame(self, padding=10)
         outer.pack(fill=tk.BOTH, expand=True)
 
+        footer = ttk.Frame(outer, padding=(0, 8, 0, 0))
+        footer.pack(fill=tk.X, side=tk.BOTTOM)
+
         self.notebook = ttk.Notebook(outer)
-        self.notebook.pack(fill=tk.BOTH, expand=True)
+        self.notebook.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
         self._build_appearance_tab()
         self._build_colors_tab()
         self._build_tools_tab()
         self._build_shortcuts_tab()
-
-        footer = ttk.Frame(outer, padding=(0, 10, 0, 0))
-        footer.pack(fill=tk.X, side=tk.BOTTOM)
 
         ttk.Label(
             footer,
@@ -128,9 +128,29 @@ class PreferencesDialog(tk.Toplevel):
         ttk.Label(tab, text="Base Font Size (pt):").grid(
             row=row, column=0, sticky=tk.W, pady=6, padx=(0, 12)
         )
-        ttk.Spinbox(tab, from_=7, to=20, textvariable=self.font_size_var, width=8).grid(
+        ttk.Spinbox(tab, from_=7, to=24, textvariable=self.font_size_var, width=8).grid(
             row=row, column=1, sticky=tk.W, pady=6
         )
+
+        row += 1
+        ttk.Label(tab, text="UI Scale:").grid(
+            row=row, column=0, sticky=tk.W, pady=6, padx=(0, 12)
+        )
+        scale_row = ttk.Frame(tab)
+        scale_row.grid(row=row, column=1, sticky=tk.W, pady=6)
+        ttk.Spinbox(
+            scale_row,
+            from_=0.75,
+            to=3.00,
+            increment=0.05,
+            textvariable=self.ui_scale_var,
+            width=8,
+        ).pack(side=tk.LEFT)
+        ttk.Checkbutton(
+            scale_row,
+            text="Auto-detect HiDPI scaling",
+            variable=self.auto_hidpi_var,
+        ).pack(side=tk.LEFT, padx=(12, 0))
 
         row += 1
         ttk.Label(tab, text="Default Cell Width (px):").grid(
