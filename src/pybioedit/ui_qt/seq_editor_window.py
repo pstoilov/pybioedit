@@ -71,77 +71,101 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self.viewport())
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        vw, vh = self.viewport().width(), self.viewport().height()
-        painter.fillRect(0, 0, vw, vh, QColor("#ffffff"))
+        try:
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+            vw, vh = self.viewport().width(), self.viewport().height()
+            white_col = QColor("#ffffff")
+            painter.fillRect(0, 0, vw, vh, white_col)
 
-        seq_font, cw, ch, line_h = self._metrics()
-        ui_font = QFont()
-        ui_font.setPointSize(max(8, min(16, int(round(self.font_size * 0.85)))))
+            seq_font, cw, ch, line_h = self._metrics()
+            ui_font = QFont()
+            ui_font.setPointSize(max(8, min(16, int(round(self.font_size * 0.85)))))
 
-        nuc_palette = self.preferences.resolved_nuc_colors()
-        aa_palette = self.preferences.resolved_aa_colors()
-        palette = aa_palette if self.controller.record.is_toggled_protein else nuc_palette
+            nuc_palette = self.preferences.resolved_nuc_colors()
+            aa_palette = self.preferences.resolved_aa_colors()
+            palette = aa_palette if self.controller.record.is_toggled_protein else nuc_palette
 
-        seq = self.controller.record.seq
-        n = len(seq)
-        rpl = self.residues_per_line
-        scroll_line = self.verticalScrollBar().value()
-        vis_lines = int(vh // line_h) + 2
-        total_lines = max(1, (n + rpl - 1) // rpl)
-        sel = self.controller.normalized_selection()
+            # Pre-cache QColor & QPen objects outside the inner residue loop
+            default_pair = (white_col, QPen(QColor("#212121")))
+            style_cache: dict[str, tuple[QColor, QPen]] = {
+                k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in palette.items()
+            }
+            sel_bg = QColor("#bbdefb")
+            pos_pen = QPen(QColor("#546e7a"))
+            cursor_pen = QPen(QColor("#1565c0"), 2)
+            ann_text_pen = QPen(white_col)
+            ann_color_cache: dict[str, QColor] = {}
 
-        left_margin = 68.0
-        block_gap = 10.0
+            seq = self.controller.record.seq
+            n = len(seq)
+            rpl = self.residues_per_line
+            scroll_line = self.verticalScrollBar().value()
+            vis_lines = int(vh // line_h) + 2
+            total_lines = max(1, (n + rpl - 1) // rpl)
+            sel = self.controller.normalized_selection()
 
-        def x_for_offset(off: int) -> float:
-            return left_margin + off * cw + (off // self.BLOCK_SIZE) * block_gap
+            left_margin = 68.0
+            block_gap = 10.0
 
-        for line_idx in range(scroll_line, min(total_lines, scroll_line + vis_lines)):
-            y_top = 10.0 + (line_idx - scroll_line) * line_h
-            start_i = line_idx * rpl
-            end_i = min(n, start_i + rpl)
+            def x_for_offset(off: int) -> float:
+                return left_margin + off * cw + (off // self.BLOCK_SIZE) * block_gap
 
-            # Left 1-based position label
-            painter.setFont(ui_font)
-            painter.setPen(QColor("#546e7a"))
-            painter.drawText(
-                QRectF(4.0, y_top, left_margin - 10.0, ch),
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                str(start_i + 1),
-            )
+            for line_idx in range(scroll_line, min(total_lines, scroll_line + vis_lines)):
+                y_top = 10.0 + (line_idx - scroll_line) * line_h
+                start_i = line_idx * rpl
+                end_i = min(n, start_i + rpl)
 
-            # Sequence residues
-            painter.setFont(seq_font)
-            for idx in range(start_i, end_i):
-                off = idx - start_i
-                x0 = x_for_offset(off)
-                base = seq[idx]
-                bg_hex, fg_hex = palette.get(base.upper(), ("#ffffff", "#212121"))
-                in_sel = sel is not None and sel[0] <= idx <= sel[1]
-                rect = QRectF(x0, y_top, cw, ch)
-                painter.fillRect(rect, QColor("#bbdefb" if in_sel else bg_hex))
-                painter.setPen(QColor(fg_hex))
-                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, base)
-
-                if idx == self.controller.cursor_pos:
-                    painter.setPen(QPen(QColor("#1565c0"), 2))
-                    painter.drawLine(int(x0), int(y_top), int(x0), int(y_top + ch))
-
-            # Feature bars overlapping this line
-            bar_y = y_top + ch + 4.0
-            for ann in self.controller.record.annotations:
-                a_s = max(start_i, ann.start - 1)
-                a_e = min(end_i - 1, ann.end - 1)
-                if a_e < a_s:
-                    continue
-                bx0 = x_for_offset(a_s - start_i)
-                bx1 = x_for_offset(a_e - start_i) + cw
-                bar_rect = QRectF(bx0, bar_y, max(6.0, bx1 - bx0), 12.0)
-                painter.fillRect(bar_rect, QColor(ann.color or "#1565c0"))
+                # Left 1-based position label
                 painter.setFont(ui_font)
-                painter.setPen(QColor("#ffffff"))
-                painter.drawText(bar_rect.adjusted(3, 0, -2, 0), Qt.AlignmentFlag.AlignVCenter, ann.label)
+                painter.setPen(pos_pen)
+                painter.drawText(
+                    QRectF(4.0, y_top, left_margin - 10.0, ch),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    str(start_i + 1),
+                )
+
+                # Sequence residues
+                painter.setFont(seq_font)
+                for idx in range(start_i, end_i):
+                    off = idx - start_i
+                    x0 = x_for_offset(off)
+                    base = seq[idx]
+                    bg_col, fg_pen = style_cache.get(base.upper(), default_pair)
+                    in_sel = sel is not None and sel[0] <= idx <= sel[1]
+                    rect = QRectF(x0, y_top, cw, ch)
+                    painter.fillRect(rect, sel_bg if in_sel else bg_col)
+                    painter.setPen(fg_pen)
+                    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, base)
+
+                    if idx == self.controller.cursor_pos:
+                        painter.setPen(cursor_pen)
+                        painter.drawLine(int(x0), int(y_top), int(x0), int(y_top + ch))
+
+                # Feature bars overlapping this line
+                bar_y = y_top + ch + 4.0
+                for ann in self.controller.record.annotations:
+                    a_s = max(start_i, ann.start - 1)
+                    a_e = min(end_i - 1, ann.end - 1)
+                    if a_e < a_s:
+                        continue
+                    bx0 = x_for_offset(a_s - start_i)
+                    bx1 = x_for_offset(a_e - start_i) + cw
+                    bar_rect = QRectF(bx0, bar_y, max(6.0, bx1 - bx0), 12.0)
+                    col_key = ann.color or "#1565c0"
+                    bar_col = ann_color_cache.get(col_key)
+                    if bar_col is None:
+                        bar_col = QColor(col_key)
+                        ann_color_cache[col_key] = bar_col
+                    painter.fillRect(bar_rect, bar_col)
+                    painter.setFont(ui_font)
+                    painter.setPen(ann_text_pen)
+                    painter.drawText(
+                        bar_rect.adjusted(3, 0, -2, 0),
+                        Qt.AlignmentFlag.AlignVCenter,
+                        ann.label,
+                    )
+        finally:
+            painter.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         pos = event.position()

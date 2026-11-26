@@ -38,7 +38,8 @@ class TestQtShellPhase3(unittest.TestCase):
             self.assertTrue(QT_ICON_MAP[k].startswith("mdi6."))
 
         pyproj = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn("PySide6", pyproj)
+        self.assertIn("PySide6>=6.6,<6.12; python_version < '3.12'", pyproj)
+        self.assertIn("PySide6>=6.6; python_version >= '3.12'", pyproj)
         self.assertIn("qtawesome", pyproj)
 
     def test_qt_main_window_instantiates_when_pyside6_installed(self) -> None:

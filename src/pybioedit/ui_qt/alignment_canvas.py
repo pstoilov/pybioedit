@@ -123,29 +123,37 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         blk = self.controller.normalized_block_selection()
         grid_pen = QPen(QColor(ui_theme["grid_outline"]))
 
+        # Pre-cache QColor & QPen objects outside the cell loop
+        default_cell = (QColor("#ffffff"), QPen(QColor("#212121")))
+        nuc_cache = {k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in nuc_palette.items()}
+        aa_cache = {k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in aa_palette.items()}
+        base_cache = nuc_cache if self.seq_type == "DNA" else aa_cache
+        sel_bg = QColor("#bbdefb")
+        cursor_pen = QPen(QColor("#1565c0"), 2)
+
         # Sequence grid cells
         painter.setFont(seq_font)
         for r_idx in range(scroll_y, end_row):
             rec = records[r_idx]
             y0 = self.header_h + (r_idx - scroll_y) * eff_h
-            row_palette = aa_palette if rec.is_toggled_protein else base_palette
+            row_cache = aa_cache if rec.is_toggled_protein else base_cache
             for c_idx in range(scroll_x, end_col):
                 x0 = self.name_col_w + (c_idx - scroll_x) * eff_w
                 ch = rec.seq[c_idx] if c_idx < len(rec.seq) else " "
-                bg_hex, fg_hex = row_palette.get(ch.upper(), ("#ffffff", "#212121"))
+                bg_col, fg_pen = row_cache.get(ch.upper(), default_cell)
                 in_blk = (
                     blk is not None
                     and blk[0] <= r_idx <= blk[1]
                     and blk[2] <= c_idx <= blk[3]
                 )
                 cell_rect = QRectF(x0, y0, eff_w, eff_h)
-                painter.fillRect(cell_rect, QColor("#bbdefb" if in_blk else bg_hex))
+                painter.fillRect(cell_rect, sel_bg if in_blk else bg_col)
                 if ch and ch != " ":
-                    painter.setPen(QColor(fg_hex))
+                    painter.setPen(fg_pen)
                     painter.drawText(cell_rect, Qt.AlignmentFlag.AlignCenter, ch)
 
                 if r_idx == self.controller.cursor_row and c_idx == self.controller.cursor_col:
-                    painter.setPen(QPen(QColor("#1565c0"), 2))
+                    painter.setPen(cursor_pen)
                     painter.drawRect(cell_rect.adjusted(1, 1, -1, -1))
 
         # Top ruler & consensus header
@@ -200,6 +208,7 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         # Vertical divider
         painter.setPen(QPen(QColor("#90a4ae"), 2))
         painter.drawLine(self.name_col_w, 0, self.name_col_w, vh)
+        painter.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
