@@ -1,8 +1,12 @@
 """Remote web API tool clients (NCBI QBLAST & UCSC Genome Browser)."""
 
 from .ncbi_blast import (
+    NCBI_EFETCH_URL,
     NCBI_QBLAST_URL,
     NcbiBlastOnlineTool,
+    build_blast_hit_subject_annotation,
+    fetch_ncbi_subject_record,
+    fetch_ncbi_subject_records,
     parse_qblast_rid_info,
     parse_qblast_status,
 )
@@ -14,7 +18,11 @@ from .ucsc_api import (
 )
 
 __all__ = [
+    "NCBI_EFETCH_URL",
     "NCBI_QBLAST_URL",
+    "build_blast_hit_subject_annotation",
+    "fetch_ncbi_subject_record",
+    "fetch_ncbi_subject_records",
     "NcbiBlastOnlineTool",
     "UCSC_API_BASE",
     "UcscGenomeBrowserTool",

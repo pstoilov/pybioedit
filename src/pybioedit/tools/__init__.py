@@ -16,7 +16,7 @@ from .base import (
     ToolJobSpec,
     run_cancellable_subprocess,
 )
-from .local_blast import LocalBlastTool, parse_blast_xml_hits
+from .local_blast import BlastHspDetail, LocalBlastTool, parse_blast_xml_hits, parse_blast_xml_hsp_details
 from .plannotate_tool import PlannotateTool
 from .primer3_config import Primer3Config, build_boulder_io
 from .primer3_tool import HAS_PRIMER3_PY, Primer3Tool, extract_primers_from_primer3_dict
@@ -24,6 +24,9 @@ from .registry import ToolRegistry, find_tool_executable
 from .remote import (
     NcbiBlastOnlineTool,
     UcscGenomeBrowserTool,
+    build_blast_hit_subject_annotation,
+    fetch_ncbi_subject_record,
+    fetch_ncbi_subject_records,
     parse_qblast_rid_info,
     parse_qblast_status,
     parse_ucsc_track_items,
@@ -58,7 +61,12 @@ __all__ = [
     "find_best_overlap",
     "BaseToolPlugin",
     "HAS_PRIMER3_PY",
+    "BlastHspDetail",
     "LocalBlastTool",
+    "build_blast_hit_subject_annotation",
+    "fetch_ncbi_subject_record",
+    "fetch_ncbi_subject_records",
+    "parse_blast_xml_hsp_details",
     "MultipleAlignerTool",
     "NcbiBlastOnlineTool",
     "PlannotateTool",

@@ -10,7 +10,9 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from ...config.preferences import UserPreferences
-from ...models import SequenceRecord
+from ...constants import ANNOTATION_COLOR_PALETTE
+from ...io.alignment_io import parse_genbank
+from ...models import SequenceAnnotation, SequenceRecord
 from ..base import (
     BaseToolPlugin,
     ProgressCallback,
@@ -18,10 +20,11 @@ from ..base import (
     ToolJobResult,
     ToolJobSpec,
 )
-from ..local_blast import parse_blast_xml_hits
+from ..local_blast import BlastHspDetail, parse_blast_xml_hits
 from .ssl_context import urlopen_with_ssl_fallback
 
 NCBI_QBLAST_URL = "https://blast.ncbi.nlm.nih.gov/Blast.cgi"
+NCBI_EFETCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 
 HttpRequester = Callable[[str, bytes | None, float], str]
 
@@ -187,3 +190,126 @@ class NcbiBlastOnlineTool(BaseToolPlugin):
             tabular_rows=rows,
             raw_stdout=xml_resp,
         )
+
+
+def build_blast_hit_subject_annotation(
+    hsp: BlastHspDetail,
+    color_idx: int = 0,
+) -> SequenceAnnotation:
+    """Create a SequenceAnnotation marking the BLAST hit span on the retrieved subject sequence."""
+    s_1 = max(1, hsp.subject_start)
+    e_1 = max(s_1, hsp.subject_end)
+    color = ANNOTATION_COLOR_PALETTE[color_idx % len(ANNOTATION_COLOR_PALETTE)]
+    label_txt = f"BLAST:{hsp.query_name}"[:12]
+    note_txt = (
+        f"Query: {hsp.query_name} ({hsp.query_start}..{hsp.query_end}) | "
+        f"Identity: {hsp.pct_identity:.1f}% ({hsp.identity}/{hsp.align_len}) | "
+        f"E-value: {hsp.evalue:.2e} | Bit-score: {hsp.bit_score:.1f}"
+    )
+    return SequenceAnnotation(
+        label=label_txt,
+        name=f"BLAST Hit ({hsp.query_name})",
+        start=s_1,
+        end=e_1,
+        category="BLAST Hit",
+        color=color,
+        notes=note_txt,
+        strand=hsp.strand,
+        segments=[(s_1, e_1)],
+    )
+
+
+def _efetch_db_and_rettype(program: str) -> tuple[str, str]:
+    prog = (program or "blastn").strip().lower()
+    if prog in ("blastp", "blastx"):
+        return "protein", "gp"
+    return "nuccore", "gbwithparts"
+
+
+def fetch_ncbi_subject_record(
+    hsp: BlastHspDetail,
+    program: str = "blastn",
+    prefs: UserPreferences | None = None,
+    requester: HttpRequester | None = None,
+    extra_hsps: list[BlastHspDetail] | None = None,
+) -> SequenceRecord:
+    """Retrieve an annotated subject sequence from NCBI EFetch and annotate BLAST hit span(s)."""
+    accession = (hsp.hit_accession or hsp.hit_id or "").strip()
+    if not accession:
+        raise ValueError("Selected BLAST hit does not have a valid subject accession.")
+
+    db, rettype = _efetch_db_and_rettype(program)
+    params: dict[str, str] = {
+        "db": db,
+        "id": accession,
+        "rettype": rettype,
+        "retmode": "text",
+    }
+    if prefs is not None:
+        if prefs.ncbi_email:
+            params["email"] = prefs.ncbi_email
+        if prefs.ncbi_api_key:
+            params["api_key"] = prefs.ncbi_api_key
+
+    verify_ssl = prefs.verify_ssl if prefs is not None else True
+    req_fn = requester or _make_http_requester(verify_ssl=verify_ssl)
+    url = f"{NCBI_EFETCH_URL}?{urlencode(params)}"
+    gb_text = req_fn(url, None, 60.0)
+
+    records = parse_genbank(gb_text)
+    if not records:
+        raise RuntimeError(
+            f"NCBI EFetch returned no parseable GenBank/GenPept record for accession '{accession}'."
+        )
+
+    rec = records[0]
+    all_hsps = [hsp] + list(extra_hsps or [])
+    for idx, item in enumerate(all_hsps):
+        rec.annotations.append(build_blast_hit_subject_annotation(item, color_idx=idx))
+    return rec
+
+
+def fetch_ncbi_subject_records(
+    hsps: list[BlastHspDetail],
+    program: str = "blastn",
+    prefs: UserPreferences | None = None,
+    requester: HttpRequester | None = None,
+    progress_cb: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+) -> list[SequenceRecord]:
+    """Batch-retrieve annotated subject sequences for one or more selected BLAST hits.
+
+    Multiple HSPs targeting the same accession are grouped so the subject record is fetched
+    once and receives all corresponding BLAST hit position annotations.
+    """
+    if not hsps:
+        return []
+
+    grouped: dict[str, list[BlastHspDetail]] = {}
+    order: list[str] = []
+    for hsp in hsps:
+        acc = (hsp.hit_accession or hsp.hit_id or "").strip()
+        if not acc:
+            continue
+        if acc not in grouped:
+            grouped[acc] = []
+            order.append(acc)
+        grouped[acc].append(hsp)
+
+    fetched: list[SequenceRecord] = []
+    total = len(order)
+    for i, acc in enumerate(order, start=1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise ToolCancelledError("NCBI subject retrieval cancelled.")
+        if progress_cb is not None:
+            progress_cb(f"Retrieving annotated subject {i}/{total}: {acc}...")
+        group_hsps = grouped[acc]
+        rec = fetch_ncbi_subject_record(
+            group_hsps[0],
+            program=program,
+            prefs=prefs,
+            requester=requester,
+            extra_hsps=group_hsps[1:],
+        )
+        fetched.append(rec)
+    return fetched

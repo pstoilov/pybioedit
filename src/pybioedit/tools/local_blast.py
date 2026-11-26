@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import os
 from pathlib import Path
 import threading
@@ -18,6 +20,120 @@ from .base import (
     run_cancellable_subprocess,
 )
 from .registry import find_tool_executable
+
+
+
+@dataclass
+class BlastHspDetail:
+    """Detailed pairwise HSP alignment and coordinate record parsed from BLAST XML."""
+
+    query_name: str
+    hit_id: str
+    hit_accession: str
+    hit_def: str
+    q_from: int
+    q_to: int
+    h_from: int
+    h_to: int
+    strand: str
+    identity: int
+    align_len: int
+    pct_identity: float
+    evalue: float
+    bit_score: float
+    qseq: str = ""
+    midline: str = ""
+    hseq: str = ""
+
+    @property
+    def subject_start(self) -> int:
+        return min(self.h_from, self.h_to)
+
+    @property
+    def subject_end(self) -> int:
+        return max(self.h_from, self.h_to)
+
+    @property
+    def query_start(self) -> int:
+        return min(self.q_from, self.q_to)
+
+    @property
+    def query_end(self) -> int:
+        return max(self.q_from, self.q_to)
+
+
+def parse_blast_xml_hsp_details(
+    xml_text: str,
+    max_evalue: float = 1e-3,
+    min_identity_pct: float = 0.0,
+) -> list[BlastHspDetail]:
+    """Parse BLAST XML output into ordered BlastHspDetail objects matching parse_blast_xml_hits rows."""
+    details: list[BlastHspDetail] = []
+    if not xml_text or not xml_text.strip():
+        return details
+
+    root = ET.fromstring(xml_text)
+    for iteration in root.findall(".//Iteration"):
+        query_def = (iteration.findtext("Iteration_query-def") or "Query").strip()
+        query_name = query_def.split()[0] if query_def else "Query"
+
+        for hit in iteration.findall("./Iteration_hits/Hit"):
+            hit_id = (hit.findtext("Hit_id") or "").strip()
+            hit_def = (hit.findtext("Hit_def") or hit_id or "Hit").strip()
+            hit_acc = (hit.findtext("Hit_accession") or hit_id or "Hit").strip()
+
+            for hsp in hit.findall("./Hit_hsps/Hsp"):
+                try:
+                    evalue = float(hsp.findtext("Hsp_evalue") or "1.0")
+                    bit_score = float(hsp.findtext("Hsp_bit-score") or "0.0")
+                    q_from = int(hsp.findtext("Hsp_query-from") or "0")
+                    q_to = int(hsp.findtext("Hsp_query-to") or "0")
+                    h_from = int(hsp.findtext("Hsp_hit-from") or "0")
+                    h_to = int(hsp.findtext("Hsp_hit-to") or "0")
+                    identity = int(hsp.findtext("Hsp_identity") or "0")
+                    align_len = max(1, int(hsp.findtext("Hsp_align-len") or "1"))
+                    q_frame = int(hsp.findtext("Hsp_query-frame") or "1")
+                    h_frame = int(hsp.findtext("Hsp_hit-frame") or "1")
+                except ValueError:
+                    continue
+
+                pct_id = (identity / float(align_len)) * 100.0
+                if evalue > max_evalue or pct_id < min_identity_pct:
+                    continue
+
+                s_1 = min(q_from, q_to)
+                e_1 = max(q_from, q_to)
+                if s_1 < 1 or e_1 < s_1:
+                    continue
+
+                strand = "-" if (q_from > q_to or q_frame < 0 or h_from > h_to or h_frame < 0) else "+"
+                qseq = (hsp.findtext("Hsp_qseq") or "").strip()
+                midline = hsp.findtext("Hsp_midline") or ""
+                hseq = (hsp.findtext("Hsp_hseq") or "").strip()
+
+                details.append(
+                    BlastHspDetail(
+                        query_name=query_name,
+                        hit_id=hit_id,
+                        hit_accession=hit_acc,
+                        hit_def=hit_def,
+                        q_from=q_from,
+                        q_to=q_to,
+                        h_from=h_from,
+                        h_to=h_to,
+                        strand=strand,
+                        identity=identity,
+                        align_len=align_len,
+                        pct_identity=pct_id,
+                        evalue=evalue,
+                        bit_score=bit_score,
+                        qseq=qseq,
+                        midline=midline,
+                        hseq=hseq,
+                    )
+                )
+
+    return details
 
 
 def parse_blast_xml_hits(
