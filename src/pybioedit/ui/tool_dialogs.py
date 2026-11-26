@@ -19,7 +19,7 @@ from ..tools.base import (
     ToolJobResult,
     ToolJobSpec,
 )
-from ..tools.local_blast import BlastHspDetail, parse_blast_xml_hsp_details
+from ..tools.local_blast import BlastHspDetail, format_blast_hsp_alignment, parse_blast_xml_hsp_details
 from ..tools.remote.ncbi_blast import (
     HttpRequester,
     fetch_ncbi_subject_record,
@@ -571,52 +571,6 @@ class ToolParameterDialog(tk.Toplevel):
             target_record_index=self._selected_record_index(),
         )
         self.destroy()
-
-
-def format_blast_hsp_alignment(hsp: BlastHspDetail, width: int = 60) -> str:
-    """Format a BLAST HSP pairwise alignment into wrapped Query/Midline/Subject blocks."""
-    qseq = hsp.qseq or ""
-    hseq = hsp.hseq or ""
-    mid = hsp.midline or ""
-    total_len = max(len(qseq), len(hseq), len(mid))
-    if total_len == 0:
-        return "(No pairwise alignment sequence data available in BLAST XML.)"
-
-    qseq = qseq.ljust(total_len)
-    hseq = hseq.ljust(total_len)
-    mid = mid.ljust(total_len)
-
-    q_step = -1 if hsp.q_from > hsp.q_to else 1
-    h_step = -1 if hsp.h_from > hsp.h_to else 1
-    q_cur = hsp.q_from
-    h_cur = hsp.h_from
-
-    block_w = max(20, int(width))
-    lines: list[str] = []
-    for offset in range(0, total_len, block_w):
-        q_chunk = qseq[offset : offset + block_w]
-        m_chunk = mid[offset : offset + block_w]
-        h_chunk = hseq[offset : offset + block_w]
-
-        q_non_gap = sum(1 for ch in q_chunk if ch not in ("-", " "))
-        h_non_gap = sum(1 for ch in h_chunk if ch not in ("-", " "))
-
-        q_start = q_cur
-        q_end = q_cur + q_step * max(0, q_non_gap - 1) if q_non_gap > 0 else q_cur
-        h_start = h_cur
-        h_end = h_cur + h_step * max(0, h_non_gap - 1) if h_non_gap > 0 else h_cur
-
-        lines.append(f"Query  {q_start:>7d}  {q_chunk}  {q_end}")
-        lines.append(f"       {'':>7s}  {m_chunk}")
-        lines.append(f"Sbjct  {h_start:>7d}  {h_chunk}  {h_end}")
-        lines.append("")
-
-        if q_non_gap > 0:
-            q_cur = q_end + q_step
-        if h_non_gap > 0:
-            h_cur = h_end + h_step
-
-    return "\n".join(lines).rstrip() + "\n"
 
 
 class BlastAlignmentViewerDialog(tk.Toplevel):

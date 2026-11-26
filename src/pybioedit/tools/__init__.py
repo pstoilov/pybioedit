@@ -16,7 +16,7 @@ from .base import (
     ToolJobSpec,
     run_cancellable_subprocess,
 )
-from .local_blast import BlastHspDetail, LocalBlastTool, parse_blast_xml_hits, parse_blast_xml_hsp_details
+from .local_blast import BlastHspDetail, LocalBlastTool, format_blast_hsp_alignment, parse_blast_xml_hits, parse_blast_xml_hsp_details
 from .plannotate_tool import PlannotateTool
 from .primer3_config import Primer3Config, build_boulder_io
 from .primer3_tool import HAS_PRIMER3_PY, Primer3Tool, extract_primers_from_primer3_dict
@@ -66,6 +66,7 @@ __all__ = [
     "BaseToolPlugin",
     "HAS_PRIMER3_PY",
     "BlastHspDetail",
+    "format_blast_hsp_alignment",
     "LocalBlastTool",
     "build_blast_hit_subject_annotation",
     "fetch_ncbi_subject_record",

@@ -5,6 +5,8 @@ from .keybindings import (
     DEFAULT_KEYBINDINGS,
     detect_shortcut_conflicts,
     format_shortcut_display,
+    portable_to_tk_shortcut,
+    tk_shortcut_to_portable,
     validate_tk_shortcut,
 )
 from .preferences import (
@@ -32,6 +34,8 @@ __all__ = [
     "UserPreferences",
     "detect_shortcut_conflicts",
     "format_shortcut_display",
+    "portable_to_tk_shortcut",
+    "tk_shortcut_to_portable",
     "get_preferences_path",
     "load_preferences",
     "save_preferences",

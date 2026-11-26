@@ -1,5 +1,6 @@
 """Sequence, alignment, and chromatogram I/O helpers."""
 
+from .plasmid_export import render_plasmid_map_svg
 from .alignment_io import (
     format_clustal,
     format_fasta,
@@ -69,6 +70,7 @@ __all__ = [
     "pybioedit_to_biopython",
     "read_sequence_file",
     "render_alignment_svg",
+    "render_plasmid_map_svg",
     "render_annotated_sequence_pdf_bytes",
     "render_annotated_sequence_png_bytes",
     "render_annotated_sequence_svg",

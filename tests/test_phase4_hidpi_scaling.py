@@ -6,7 +6,8 @@ import os
 import unittest
 from unittest.mock import patch
 
-from pybioedit.config.hidpi import apply_hidpi_scaling, resolve_effective_scale
+from pybioedit.config.hidpi import resolve_effective_scale
+from pybioedit.ui.tk_hidpi import apply_hidpi_scaling
 from pybioedit.config.preferences import UserPreferences
 
 

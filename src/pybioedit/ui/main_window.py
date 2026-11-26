@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from ..aligners import find_aligner_executable, get_external_bin_dir, run_cli_aligner
 from ..config.keybindings import DEFAULT_KEYBINDINGS, format_shortcut_display
-from ..config.hidpi import apply_hidpi_scaling
+from .tk_hidpi import apply_hidpi_scaling
 from ..config.preferences import UserPreferences, load_preferences
 from ..io.alignment_io import (
     format_fasta,

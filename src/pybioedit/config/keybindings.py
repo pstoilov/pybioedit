@@ -95,3 +95,68 @@ def detect_shortcut_conflicts(bindings: dict[str, str]) -> dict[str, list[str]]:
             continue
         by_seq.setdefault(norm, []).append(action_id)
     return {seq: acts for seq, acts in by_seq.items() if len(acts) > 1}
+
+
+def tk_shortcut_to_portable(tk_seq: str) -> str:
+    """Convert a Tk shortcut like '<Control-Shift-X>' into a Qt/portable chord 'Ctrl+Shift+X'."""
+    s = tk_seq.strip()
+    if s.startswith("<") and s.endswith(">"):
+        s = s[1:-1]
+    parts = [p for p in s.split("-") if p]
+    out: list[str] = []
+    for p in parts:
+        low = p.lower()
+        if low == "control":
+            out.append("Ctrl")
+        elif low == "shift":
+            out.append("Shift")
+        elif low == "alt":
+            out.append("Alt")
+        elif low in ("command", "meta"):
+            out.append("Meta")
+        elif low == "comma":
+            out.append(",")
+        elif low == "period":
+            out.append(".")
+        elif low == "delete":
+            out.append("Del")
+        elif low == "insert":
+            out.append("Ins")
+        else:
+            out.append(p.upper() if len(p) == 1 else p)
+    return "+".join(out)
+
+
+def portable_to_tk_shortcut(portable: str) -> str:
+    """Convert a portable/Qt chord like 'Ctrl+Shift+X' into a Tk event sequence '<Control-Shift-X>'."""
+    s = portable.strip()
+    if not s:
+        return ""
+    if s.startswith("<") and s.endswith(">"):
+        return s
+    parts = [p.strip() for p in s.split("+") if p.strip()]
+    has_shift = any(p.lower() == "shift" for p in parts)
+    tk_parts: list[str] = []
+    for p in parts:
+        low = p.lower()
+        if low in ("ctrl", "control"):
+            tk_parts.append("Control")
+        elif low == "shift":
+            tk_parts.append("Shift")
+        elif low == "alt":
+            tk_parts.append("Alt")
+        elif low in ("meta", "cmd", "command"):
+            tk_parts.append("Meta")
+        elif p == ",":
+            tk_parts.append("comma")
+        elif p == ".":
+            tk_parts.append("period")
+        elif low in ("del", "delete"):
+            tk_parts.append("Delete")
+        elif low in ("ins", "insert"):
+            tk_parts.append("Insert")
+        elif len(p) == 1 and p.isalpha():
+            tk_parts.append(p.upper() if has_shift else p.lower())
+        else:
+            tk_parts.append(p)
+    return f"<{'-'.join(tk_parts)}>"
