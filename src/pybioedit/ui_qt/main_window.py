@@ -93,6 +93,10 @@ class QtMainWindow(QMainWindow):
         self._make_action("seq.edit", "Edit Selected Sequence...", self.open_sequence_editor, "seq.edit_sequence")
         self._make_action("seq.map", "Plasmid / Feature Map...", self.open_plasmid_map, "seq.plasmid_map")
         self._make_action("tool.trace", "Open Sanger Trace (.ab1/.scf)...", self.open_trace_file)
+        self._make_action("app.preferences", "Preferences...", self.open_preferences, "edit.preferences")
+        self._make_action("tool.blast", "NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"))
+        self._make_action("tool.ucsc", "UCSC Genome Browser...", lambda: self.run_tool_dialog("ucsc_api", "UCSC Genome Browser"))
+        self._make_action("tool.contig", "Contig Assembly (OLC)...", self.open_contig_assembler)
 
     def _build_menus(self) -> None:
         mb = self.menuBar()
@@ -110,12 +114,20 @@ class QtMainWindow(QMainWindow):
         edit_m.addAction(self._actions["edit.cut"])
         edit_m.addAction(self._actions["edit.copy"])
         edit_m.addAction(self._actions["edit.paste"])
+        edit_m.addSeparator()
+        edit_m.addAction(self._actions["app.preferences"])
 
         seq_m = mb.addMenu("&Sequence")
         seq_m.addAction(self._actions["seq.edit"])
         seq_m.addAction(self._actions["seq.map"])
         seq_m.addSeparator()
         seq_m.addAction(self._actions["tool.trace"])
+
+        tools_m = mb.addMenu("&Tools")
+        tools_m.addAction(self._actions["tool.blast"])
+        tools_m.addAction(self._actions["tool.ucsc"])
+        tools_m.addSeparator()
+        tools_m.addAction(self._actions["tool.contig"])
 
         view_m = mb.addMenu("&View")
         view_m.addAction(self._actions["view.zoom_in"])
@@ -141,6 +153,9 @@ class QtMainWindow(QMainWindow):
             "seq.edit",
             "seq.map",
             "tool.trace",
+            "tool.blast",
+            "tool.ucsc",
+            "tool.contig",
             None,
             "view.zoom_in",
             "view.zoom_out",
@@ -317,6 +332,87 @@ class QtMainWindow(QMainWindow):
         win.show()
         self._child_windows = getattr(self, "_child_windows", [])
         self._child_windows.append(win)
+
+    def open_preferences(self) -> None:
+        from .preferences_dialog import QtPreferencesDialog
+
+        def _apply(prefs: UserPreferences) -> None:
+            self.preferences = prefs
+            self.canvas.set_preferences(prefs)
+            self.statusBar().showMessage(f"Preferences applied (Theme: {prefs.ui_theme})")
+
+        dlg = QtPreferencesDialog(self.preferences, on_apply=_apply, parent=self)
+        dlg.exec()
+
+    def open_contig_assembler(self) -> None:
+        from .contig_dialog import QtContigAssemblyDialog
+
+        def _open_new(recs: list[SequenceRecord], title: str) -> None:
+            win = QtMainWindow(records=recs, current_file=title, preferences=self.preferences)
+            win.show()
+            self._child_windows = getattr(self, "_child_windows", [])
+            self._child_windows.append(win)
+
+        dlg = QtContigAssemblyDialog(
+            initial_reads=self.controller.records,
+            on_open_contig=_open_new,
+            parent=self,
+        )
+        dlg.show()
+        self._child_windows = getattr(self, "_child_windows", [])
+        self._child_windows.append(dlg)
+
+    def run_tool_dialog(self, tool_id: str, title: str) -> None:
+        from ..tools import create_default_tool_registry
+        from .tool_dialogs import QtToolJobRunnerDialog, QtToolParameterDialog
+
+        reg = create_default_tool_registry()
+        plugin = reg.get(tool_id)
+        if plugin is None:
+            QMessageBox.warning(self, "Tool Unavailable", f"Tool '{tool_id}' is not registered.")
+            return
+
+        param_dlg = QtToolParameterDialog(
+            tool_id=tool_id,
+            title=title,
+            records=self.controller.records,
+            default_record_index=self.controller.cursor_row,
+            parent=self,
+        )
+        if param_dlg.exec() != QtToolParameterDialog.DialogCode.Accepted or param_dlg.result_spec is None:
+            return
+
+        def _apply_anns(ann_map: dict) -> None:
+            self.controller.push_undo()
+            for rec in self.controller.records:
+                if rec.name in ann_map:
+                    rec.annotations.extend(a.clone() for a in ann_map[rec.name])
+            self.canvas.viewport().update()
+
+        def _open_new(recs: list[SequenceRecord], win_title: str) -> None:
+            win = QtMainWindow(records=recs, current_file=win_title, preferences=self.preferences)
+            win.show()
+            self._child_windows = getattr(self, "_child_windows", [])
+            self._child_windows.append(win)
+
+        def _append(recs: list[SequenceRecord]) -> None:
+            self.controller.push_undo()
+            self.controller.records.extend(r.clone() for r in recs)
+            self.canvas._sync_scrollbars()
+            self.canvas.viewport().update()
+
+        runner = QtToolJobRunnerDialog(
+            plugin=plugin,
+            spec=param_dlg.result_spec,
+            preferences=self.preferences,
+            on_apply_annotations=_apply_anns,
+            on_open_new_records=_open_new,
+            on_append_records=_append,
+            parent=self,
+        )
+        runner.show()
+        self._child_windows = getattr(self, "_child_windows", [])
+        self._child_windows.append(runner)
 
 def launch_qt_app(files: list[str] | None = None) -> int:
     """Create the QApplication with HiDPI PassThrough rounding and open QtMainWindow(s)."""
