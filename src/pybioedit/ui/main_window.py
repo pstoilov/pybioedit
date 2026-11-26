@@ -1582,10 +1582,6 @@ class PyBioEditWindow(tk.Toplevel):
         font_sz = max(7, min(16, self.cell_h - 9))
         seq_font = (prefs.font_family, font_sz, "bold")
         ui_font = ("TkDefaultFont", 9)
-        try:
-            ui_font_obj = tkfont.Font(root=self.canvas, font=ui_font)
-        except Exception:
-            ui_font_obj = None
 
         ref_idx = (
             self.reference_row
@@ -1765,8 +1761,9 @@ class PyBioEditWindow(tk.Toplevel):
             circ_tag = " [O]" if rec.is_circular else ""
             aa_tag = " [AA]" if rec.is_toggled_protein else ""
             ann_tag = f" [{len(rec.annotations)}]" if rec.annotations else ""
+            max_label_px = max(12.0, float(self.name_col_w) - 14.0)
             full_label = f"{ref_tag}{prefix}{rec.name}{circ_tag}{aa_tag}{ann_tag}"
-            label = self._fit_text_to_width(full_label, ui_font_obj, max(24.0, self.name_col_w - 16.0))
+            label = self._truncate_text_to_px(full_label, ui_font, max_label_px)
             text_color = (
                 "#b71c1c"
                 if rec.locked
@@ -1800,17 +1797,21 @@ class PyBioEditWindow(tk.Toplevel):
         self.canvas.create_rectangle(
             0, 0, self.name_col_w, self.header_h, fill="#cfd8dc", outline="#90a4ae"
         )
+        hdr_max_px = max(12.0, float(self.name_col_w) - 14.0)
+        hdr_bold_font = ("TkDefaultFont", 9, "bold")
+        hdr_ital_font = ("TkDefaultFont", 9, "italic")
+        seq_cnt_txt = self._truncate_text_to_px(f"Sequences: {total_rows}", hdr_bold_font, hdr_max_px)
         self.canvas.create_text(
-            8, 12, anchor=tk.W, text=f"Sequences: {total_rows}", font=("TkDefaultFont", 9, "bold")
+            8, 12, anchor=tk.W, text=seq_cnt_txt, font=hdr_bold_font
         )
         raw_cons_label = (
             f"Ref: {ref_rec.name}"
             if (shade_mode == "dots" and ref_rec is not None)
             else "Consensus"
         )
-        cons_label = self._fit_text_to_width(raw_cons_label, ui_font_obj, max(24.0, self.name_col_w - 16.0))
+        cons_label = self._truncate_text_to_px(raw_cons_label, hdr_ital_font, hdr_max_px)
         self.canvas.create_text(
-            8, 34, anchor=tk.W, text=cons_label, font=("TkDefaultFont", 9, "italic"), fill="#1a237e"
+            8, 34, anchor=tk.W, text=cons_label, font=hdr_ital_font, fill="#1a237e"
         )
 
         # Movable vertical divider between sequence names pane and sequence grid pane
@@ -1930,36 +1931,30 @@ class PyBioEditWindow(tk.Toplevel):
         self.cell_h = max(14, min(36, self.cell_h + delta))
         self.redraw()
 
-    def _fit_text_to_width(
-        self, text: str, font_obj: tkfont.Font | None, max_px: float
-    ) -> str:
+    def _truncate_text_to_px(self, text: str, font_spec: tuple, max_px: float) -> str:
         """Truncate `text` with an ellipsis so its rendered pixel width fits within `max_px`."""
         if not text:
             return ""
-        limit = max(16.0, float(max_px))
-        if font_obj is None:
-            max_chars = max(3, int(limit // 8.5))
-            return text if len(text) <= max_chars else text[: max(1, max_chars - 1)] + "…"
+        limit = max(8.0, float(max_px))
         try:
-            if font_obj.measure(text) <= limit:
+            fobj = tkfont.Font(root=self.canvas, font=font_spec)
+            if fobj.measure(text) <= limit:
                 return text
-            ell = "…"
-            ell_w = font_obj.measure(ell)
+            ellipsis = "…"
+            ell_w = fobj.measure(ellipsis)
             if ell_w >= limit:
-                return ell
-            lo, hi = 1, len(text)
-            best = 1
-            while lo <= hi:
-                mid = (lo + hi) // 2
-                if font_obj.measure(text[:mid]) + ell_w <= limit:
-                    best = mid
-                    lo = mid + 1
+                return ellipsis
+            lo, hi = 0, len(text)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if fobj.measure(text[:mid]) + ell_w <= limit:
+                    lo = mid
                 else:
                     hi = mid - 1
-            return text[:best] + ell
+            return (text[:lo] + ellipsis) if lo > 0 else ellipsis
         except Exception:
-            max_chars = max(3, int(limit // 8.5))
-            return text if len(text) <= max_chars else text[: max(1, max_chars - 1)] + "…"
+            max_chars = max(1, int(limit // 8.0))
+            return text if len(text) <= max_chars else (text[: max(1, max_chars - 1)] + "…")
 
     def _effective_cell_w(self) -> float:
         font_sz = max(7, min(16, self.cell_h - 9))

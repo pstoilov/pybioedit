@@ -14,7 +14,11 @@ from .ssl_context import build_ssl_context, urlopen_with_ssl_fallback
 from .ucsc_api import (
     UCSC_API_BASE,
     UcscGenomeBrowserTool,
+    UcscTrackInfo,
+    fetch_ucsc_genome_tracks,
+    parse_ucsc_region,
     parse_ucsc_track_items,
+    parse_ucsc_tracks_payload,
 )
 
 __all__ = [
@@ -26,6 +30,10 @@ __all__ = [
     "NcbiBlastOnlineTool",
     "UCSC_API_BASE",
     "UcscGenomeBrowserTool",
+    "UcscTrackInfo",
+    "fetch_ucsc_genome_tracks",
+    "parse_ucsc_region",
+    "parse_ucsc_tracks_payload",
     "build_ssl_context",
     "parse_qblast_rid_info",
     "parse_qblast_status",

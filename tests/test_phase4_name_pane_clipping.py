@@ -1,4 +1,4 @@
-"""Regression test ensuring sequence names in the alignment window do not overflow into the sequence canvas."""
+"""Regression test ensuring sequence names fit within name_col_w without overflowing into the sequence canvas."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pybioedit.models import SequenceRecord
 
 
 class TestNamePaneClipping(unittest.TestCase):
-    def test_long_sequence_name_is_truncated_to_fit_name_col_w(self) -> None:
+    def test_long_sequence_name_is_truncated_to_pixel_width(self) -> None:
         try:
             import tkinter as tk
             import tkinter.font as tkfont
@@ -23,18 +23,20 @@ class TestNamePaneClipping(unittest.TestCase):
 
         win = None
         try:
-            long_name = "Very_Long_Sequence_Identifier_That_Should_Never_Overflow_Into_Canvas_1234567890"
+            long_name = "Very_Long_Sequence_Identifier_That_Should_Not_Overflow_Into_Alignment_Grid_1234567890"
             rec = SequenceRecord.from_str(long_name, "ACGTACGTACGTACGT")
             session = PyBioEditSession(root=root)
             win = session.new_window(records=[rec], load_demo=False)
-            win.name_col_w = 140
+            win.name_col_w = 120
             win.update_idletasks()
             win.redraw()
 
-            font_obj = tkfont.Font(root=win.canvas, font=("TkDefaultFont", 9))
-            fitted = win._fit_text_to_width(long_name, font_obj, max(24.0, win.name_col_w - 16.0))
-            self.assertTrue(fitted.endswith("…"))
-            self.assertLessEqual(font_obj.measure(fitted), win.name_col_w - 16.0)
+            ui_font = ("TkDefaultFont", 9)
+            fobj = tkfont.Font(root=win.canvas, font=ui_font)
+            max_px = float(win.name_col_w) - 14.0
+            clipped = win._truncate_text_to_px(long_name, ui_font, max_px)
+            self.assertTrue(clipped.endswith("…"))
+            self.assertLessEqual(fobj.measure(clipped), max_px + 0.5)
         finally:
             if win is not None:
                 try:
