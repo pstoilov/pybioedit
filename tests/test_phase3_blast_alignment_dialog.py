@@ -50,6 +50,7 @@ class TestBlastAlignmentDialogStep2(unittest.TestCase):
         runner = None
         viewer = None
         opened_batches: list[tuple[list[SequenceRecord], str]] = []
+        applied_ann_maps: list[dict] = []
 
         def mock_requester(url: str, _data: bytes | None, _timeout: float) -> str:
             if "id=NM_001001" in url:
@@ -72,6 +73,7 @@ class TestBlastAlignmentDialogStep2(unittest.TestCase):
                 plugin=plugin,
                 spec=spec,
                 preferences=UserPreferences(),
+                on_apply_annotations=lambda amap: applied_ann_maps.append(amap),
                 on_open_new_records=lambda recs, title: opened_batches.append((recs, title)),
             )
             # Directly finish with mock result to avoid background thread timing races
@@ -81,6 +83,24 @@ class TestBlastAlignmentDialogStep2(unittest.TestCase):
 
             self.assertEqual(len(runner._blast_hsps), 3)
             assert runner._tree is not None
+
+            # Verify Primer3-specific button is absent and BLAST query annotation button is present
+            btn_texts = [
+                str(child.cget("text"))
+                for child in runner.action_bar.winfo_children()
+                if isinstance(child, tk.Widget) and "text" in child.keys()
+            ]
+            self.assertNotIn("Apply Selected Set(s) to Sequence", btn_texts)
+            self.assertIn("Annotate Query with Selected Hit Position(s)", btn_texts)
+
+            # Select rows 0 and 1 and annotate the query with those hit positions
+            runner._tree.selection_set(("0", "1"))
+            added_cnt = runner.annotate_query_with_selected_hits()
+            self.assertEqual(added_cnt, 2)
+            self.assertEqual(len(applied_ann_maps), 1)
+            q_anns = applied_ann_maps[0].get("MyQuery", [])
+            self.assertEqual(len(q_anns), 2)
+            self.assertEqual({(a.start, a.end) for a in q_anns}, {(1, 20), (25, 40)})
 
             # Select first row and open pairwise alignment viewer
             runner._tree.selection_set("0")

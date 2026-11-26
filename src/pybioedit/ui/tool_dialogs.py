@@ -11,6 +11,7 @@ import csv
 import re
 
 from ..config.preferences import UserPreferences
+from ..constants import ANNOTATION_COLOR_PALETTE
 from ..models import SequenceAnnotation, SequenceRecord
 from ..tools.base import (
     BaseToolPlugin,
@@ -769,8 +770,9 @@ class ToolJobRunnerDialog(tk.Toplevel):
                 if self._blast_hsps:
                     tree.bind("<Double-1>", lambda _e: self.open_selected_blast_alignment())
 
+        is_blast_tool = self.plugin.tool_id in ("ncbi_blast", "blastn")
         total_anns = sum(len(v) for v in result.added_annotations.values())
-        if total_anns > 0 and self.on_apply_annotations is not None:
+        if total_anns > 0 and self.on_apply_annotations is not None and not is_blast_tool:
             ttk.Button(
                 self.action_bar,
                 text="Apply Selected Set(s) to Sequence",
@@ -790,6 +792,12 @@ class ToolJobRunnerDialog(tk.Toplevel):
                 text="View Alignment...",
                 command=self.open_selected_blast_alignment,
             ).pack(side=tk.LEFT, padx=(0, 8))
+            if self.on_apply_annotations is not None:
+                ttk.Button(
+                    self.action_bar,
+                    text="Annotate Query with Selected Hit Position(s)",
+                    command=self.annotate_query_with_selected_hits,
+                ).pack(side=tk.LEFT, padx=(0, 8))
             if self.plugin.tool_id == "ncbi_blast":
                 ttk.Button(
                     self.action_bar,
@@ -1070,3 +1078,54 @@ class ToolJobRunnerDialog(tk.Toplevel):
 
         threading.Thread(target=worker, daemon=True).start()
         return []
+
+    def annotate_query_with_selected_hits(self) -> int:
+        """Annotate the query sequence with the aligned positions of the selected BLAST hit(s)."""
+        if self.on_apply_annotations is None:
+            return 0
+        selected = self._selected_blast_hsps()
+        if not selected:
+            messagebox.showinfo(
+                "No Hit Selected",
+                "Select one or more BLAST result rows to annotate the query sequence.",
+                parent=self,
+            )
+            return 0
+
+        ann_map: dict[str, list[SequenceAnnotation]] = {}
+        fallback_name = ""
+        if self.spec.records:
+            idx = max(0, min(len(self.spec.records) - 1, self.spec.target_record_index))
+            fallback_name = self.spec.records[idx].name
+
+        for color_idx, hsp in enumerate(selected):
+            q_name = hsp.query_name or fallback_name or "Query"
+            s_1 = max(1, hsp.query_start)
+            e_1 = max(s_1, hsp.query_end)
+            short_title = (hsp.hit_accession or hsp.hit_def.split()[0] if hsp.hit_def else "Hit").strip()
+            color = ANNOTATION_COLOR_PALETTE[color_idx % len(ANNOTATION_COLOR_PALETTE)]
+            note_txt = (
+                f"Subject: {hsp.hit_def} ({hsp.h_from}..{hsp.h_to}) | "
+                f"Identity: {hsp.pct_identity:.1f}% ({hsp.identity}/{hsp.align_len}) | "
+                f"E-value: {hsp.evalue:.2e} | Bit-score: {hsp.bit_score:.1f}"
+            )
+            ann_map.setdefault(q_name, []).append(
+                SequenceAnnotation(
+                    label=short_title[:12],
+                    name=short_title,
+                    start=s_1,
+                    end=e_1,
+                    category="BLAST Hit",
+                    color=color,
+                    notes=note_txt,
+                    strand=hsp.strand,
+                    segments=[(s_1, e_1)],
+                )
+            )
+
+        self.on_apply_annotations(ann_map)
+        total = sum(len(v) for v in ann_map.values())
+        self.status_var.set(
+            f"Annotated query with {total} selected BLAST hit position(s)."
+        )
+        return total
