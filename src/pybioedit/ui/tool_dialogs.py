@@ -25,6 +25,12 @@ from ..tools.remote.ncbi_blast import (
     fetch_ncbi_subject_record,
     fetch_ncbi_subject_records,
 )
+from ..tools.remote.ucsc_api import (
+    HttpJsonFetcher,
+    UcscTrackInfo,
+    fetch_ucsc_genome_tracks,
+    parse_ucsc_region,
+)
 
 
 class ToolParameterDialog(tk.Toplevel):
@@ -249,49 +255,109 @@ class ToolParameterDialog(tk.Toplevel):
 
         elif tool_id == "ucsc_api":
             self._vars["genome"] = tk.StringVar(value="hg38")
-            self._vars["chrom"] = tk.StringVar(value="chr11")
-            self._vars["start"] = tk.StringVar(value="5225464")
-            self._vars["end"] = tk.StringVar(value="5227071")
-            self._vars["track"] = tk.StringVar(value="ncbiRefSeq")
+            self._vars["region"] = tk.StringVar(value="chr11:5225464-5227071")
+            self._vars["is_zero_based"] = tk.BooleanVar(value=False)
+
+            self._ucsc_selected_tracks: list[str] = ["ncbiRefSeq"]
+            self._ucsc_available_tracks: list[UcscTrackInfo] = []
+            self._ucsc_filtered_tracks: list[UcscTrackInfo] = []
+            self._ucsc_track_filter_var = tk.StringVar(value="")
+            self._ucsc_manual_track_var = tk.StringVar(value="")
+            self._ucsc_status_var = tk.StringVar(
+                value="Click 'Load Tracks' to search available UCSC tracks for this genome."
+            )
+            self._ucsc_loading_tracks = False
 
             ttk.Label(outer, text="Genome Assembly:").grid(row=row, column=0, sticky=tk.W, pady=4)
+            genome_row = ttk.Frame(outer)
+            genome_row.grid(row=row, column=1, columnspan=2, sticky=tk.EW, pady=4)
             ttk.Combobox(
-                outer,
+                genome_row,
                 textvariable=self._vars["genome"],
                 values=["hg38", "hg19", "mm39", "mm10", "rn7", "danRer11", "dm6", "ce11", "sacCer3"],
-                width=16,
-            ).grid(row=row, column=1, sticky=tk.W, pady=4)
+                width=14,
+            ).pack(side=tk.LEFT)
+            self._ucsc_load_btn = ttk.Button(
+                genome_row,
+                text="Load Tracks",
+                command=self.load_ucsc_tracks,
+            )
+            self._ucsc_load_btn.pack(side=tk.LEFT, padx=(6, 0))
             row += 1
 
-            ttk.Label(outer, text="Chromosome / Scaffold:").grid(
+            ttk.Label(outer, text="Region (chrom:start-end):").grid(
                 row=row, column=0, sticky=tk.W, pady=4
             )
-            ttk.Entry(outer, textvariable=self._vars["chrom"], width=18).grid(
-                row=row, column=1, sticky=tk.W, pady=4
+            ttk.Entry(outer, textvariable=self._vars["region"], width=30).grid(
+                row=row, column=1, columnspan=2, sticky=tk.EW, pady=4
             )
             row += 1
 
-            ttk.Label(outer, text="Start (1-based):").grid(row=row, column=0, sticky=tk.W, pady=4)
-            ttk.Entry(outer, textvariable=self._vars["start"], width=18).grid(
-                row=row, column=1, sticky=tk.W, pady=4
-            )
-            row += 1
-
-            ttk.Label(outer, text="End (1-based inclusive):").grid(
-                row=row, column=0, sticky=tk.W, pady=4
-            )
-            ttk.Entry(outer, textvariable=self._vars["end"], width=18).grid(
-                row=row, column=1, sticky=tk.W, pady=4
-            )
-            row += 1
-
-            ttk.Label(outer, text="Annotation Track:").grid(row=row, column=0, sticky=tk.W, pady=4)
-            ttk.Combobox(
+            ttk.Checkbutton(
                 outer,
-                textvariable=self._vars["track"],
-                values=["ncbiRefSeq", "knownGene", "refGene", "cpgIslandExt", "none"],
-                width=18,
-            ).grid(row=row, column=1, sticky=tk.W, pady=4)
+                text="Start position is 0-based (BED / UCSC API native)",
+                variable=self._vars["is_zero_based"],
+            ).grid(row=row, column=0, columnspan=3, sticky=tk.W, pady=(2, 6))
+            row += 1
+
+            sel_frame = ttk.LabelFrame(outer, text="Selected Annotation Tracks", padding=(6, 4))
+            sel_frame.grid(row=row, column=0, columnspan=3, sticky=tk.NSEW, pady=4)
+            sel_list_f = ttk.Frame(sel_frame)
+            sel_list_f.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+            self._ucsc_sel_listbox = tk.Listbox(sel_list_f, height=4, selectmode=tk.EXTENDED, exportselection=False)
+            sel_vbar = ttk.Scrollbar(sel_list_f, orient=tk.VERTICAL, command=self._ucsc_sel_listbox.yview)
+            self._ucsc_sel_listbox.configure(yscrollcommand=sel_vbar.set)
+            self._ucsc_sel_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            sel_vbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+            sel_btns = ttk.Frame(sel_frame)
+            sel_btns.pack(side=tk.TOP, fill=tk.X, pady=(4, 0))
+            ttk.Entry(sel_btns, textvariable=self._ucsc_manual_track_var, width=18).pack(
+                side=tk.LEFT, padx=(0, 4)
+            )
+            ttk.Button(sel_btns, text="Add Track ID", command=self._add_ucsc_manual_track).pack(
+                side=tk.LEFT, padx=(0, 6)
+            )
+            ttk.Button(sel_btns, text="Remove Selected", command=self._remove_selected_ucsc_tracks).pack(
+                side=tk.LEFT, padx=(0, 4)
+            )
+            ttk.Button(sel_btns, text="Clear", command=self._clear_ucsc_tracks).pack(side=tk.LEFT)
+            self._refresh_ucsc_selected_listbox()
+            row += 1
+
+            search_frame = ttk.LabelFrame(outer, text="Search Available UCSC Tracks", padding=(6, 4))
+            search_frame.grid(row=row, column=0, columnspan=3, sticky=tk.NSEW, pady=4)
+            filter_row = ttk.Frame(search_frame)
+            filter_row.pack(side=tk.TOP, fill=tk.X, pady=(0, 4))
+            ttk.Label(filter_row, text="Filter:").pack(side=tk.LEFT, padx=(0, 4))
+            ttk.Entry(filter_row, textvariable=self._ucsc_track_filter_var, width=28).pack(
+                side=tk.LEFT, fill=tk.X, expand=True
+            )
+            self._ucsc_track_filter_var.trace_add("write", lambda *_a: self._filter_ucsc_tracks())
+
+            avail_list_f = ttk.Frame(search_frame)
+            avail_list_f.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+            self._ucsc_avail_listbox = tk.Listbox(
+                avail_list_f, height=6, width=54, selectmode=tk.EXTENDED, exportselection=False
+            )
+            avail_vbar = ttk.Scrollbar(
+                avail_list_f, orient=tk.VERTICAL, command=self._ucsc_avail_listbox.yview
+            )
+            self._ucsc_avail_listbox.configure(yscrollcommand=avail_vbar.set)
+            self._ucsc_avail_listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            avail_vbar.pack(side=tk.RIGHT, fill=tk.Y)
+            self._ucsc_avail_listbox.bind("<Double-1>", lambda _e: self._add_selected_available_ucsc_tracks())
+
+            avail_btns = ttk.Frame(search_frame)
+            avail_btns.pack(side=tk.TOP, fill=tk.X, pady=(4, 0))
+            ttk.Button(
+                avail_btns,
+                text="Add Selected Track(s)",
+                command=self._add_selected_available_ucsc_tracks,
+            ).pack(side=tk.LEFT)
+            ttk.Label(avail_btns, textvariable=self._ucsc_status_var).pack(
+                side=tk.LEFT, padx=(8, 0)
+            )
             row += 1
 
         btn_row = ttk.Frame(outer)
@@ -314,6 +380,125 @@ class ToolParameterDialog(tk.Toplevel):
             self.geometry(f"+{max(20, px + (pw - w) // 2)}+{max(20, py + (ph - h) // 2)}")
         except tk.TclError:
             pass
+
+    def _refresh_ucsc_selected_listbox(self) -> None:
+        lb = getattr(self, "_ucsc_sel_listbox", None)
+        if lb is None:
+            return
+        lb.delete(0, tk.END)
+        for trk in self._ucsc_selected_tracks:
+            lb.insert(tk.END, trk)
+
+    def _add_ucsc_track_id(self, track_id: str) -> None:
+        tid = (track_id or "").strip()
+        if tid and tid not in self._ucsc_selected_tracks:
+            self._ucsc_selected_tracks.append(tid)
+            self._refresh_ucsc_selected_listbox()
+
+    def _add_ucsc_manual_track(self) -> None:
+        raw = self._ucsc_manual_track_var.get().strip()
+        if not raw:
+            return
+        for part in raw.split(","):
+            self._add_ucsc_track_id(part)
+        self._ucsc_manual_track_var.set("")
+
+    def _remove_selected_ucsc_tracks(self) -> None:
+        lb = getattr(self, "_ucsc_sel_listbox", None)
+        if lb is None:
+            return
+        sel = sorted(lb.curselection(), reverse=True)
+        for idx in sel:
+            if 0 <= idx < len(self._ucsc_selected_tracks):
+                self._ucsc_selected_tracks.pop(idx)
+        self._refresh_ucsc_selected_listbox()
+
+    def _clear_ucsc_tracks(self) -> None:
+        self._ucsc_selected_tracks.clear()
+        self._refresh_ucsc_selected_listbox()
+
+    def _filter_ucsc_tracks(self) -> None:
+        lb = getattr(self, "_ucsc_avail_listbox", None)
+        if lb is None:
+            return
+        q = self._ucsc_track_filter_var.get().strip().lower()
+        if not q:
+            self._ucsc_filtered_tracks = list(self._ucsc_available_tracks)
+        else:
+            self._ucsc_filtered_tracks = [
+                t
+                for t in self._ucsc_available_tracks
+                if q in t.track_id.lower()
+                or q in t.short_label.lower()
+                or q in t.long_label.lower()
+                or q in t.group.lower()
+            ]
+        lb.delete(0, tk.END)
+        for t in self._ucsc_filtered_tracks:
+            grp = f" [{t.group}]" if t.group else ""
+            lb.insert(tk.END, f"{t.track_id} — {t.short_label}{grp}")
+
+    def _add_selected_available_ucsc_tracks(self) -> None:
+        lb = getattr(self, "_ucsc_avail_listbox", None)
+        if lb is None:
+            return
+        for idx in lb.curselection():
+            if 0 <= idx < len(self._ucsc_filtered_tracks):
+                self._add_ucsc_track_id(self._ucsc_filtered_tracks[idx].track_id)
+
+    def load_ucsc_tracks(
+        self,
+        fetcher: HttpJsonFetcher | None = None,
+        sync: bool = False,
+    ) -> list[UcscTrackInfo]:
+        """Load available annotation tracks from UCSC `/list/tracks` for the selected genome."""
+        if getattr(self, "_ucsc_loading_tracks", False):
+            return []
+        genome = str(self._vars["genome"].get()).strip()
+        if not genome:
+            self._ucsc_status_var.set("Enter a genome assembly first (e.g. hg38).")
+            return []
+
+        self._ucsc_loading_tracks = True
+        self._ucsc_status_var.set(f"Loading tracks for {genome}...")
+        try:
+            self._ucsc_load_btn.configure(state=tk.DISABLED)
+        except Exception:
+            pass
+
+        def _finish(tracks: list[UcscTrackInfo], err: str | None = None) -> None:
+            self._ucsc_loading_tracks = False
+            try:
+                self._ucsc_load_btn.configure(state=tk.NORMAL)
+            except Exception:
+                pass
+            if err is not None:
+                self._ucsc_status_var.set(f"Track load failed: {err}")
+                return
+            self._ucsc_available_tracks = tracks
+            self._filter_ucsc_tracks()
+            self._ucsc_status_var.set(f"Loaded {len(tracks)} track(s) for {genome}.")
+
+        if sync:
+            try:
+                tracks = fetch_ucsc_genome_tracks(genome, fetcher=fetcher, use_cache=fetcher is None)
+                _finish(tracks)
+                return tracks
+            except Exception as exc:
+                _finish([], err=str(exc))
+                return []
+
+        def worker() -> None:
+            try:
+                tracks = fetch_ucsc_genome_tracks(genome, fetcher=fetcher, use_cache=fetcher is None)
+                if self.winfo_exists():
+                    self.after(0, lambda t=tracks: _finish(t))
+            except Exception as exc:
+                if self.winfo_exists():
+                    self.after(0, lambda m=str(exc): _finish([], err=m))
+
+        threading.Thread(target=worker, daemon=True).start()
+        return []
 
     def _browse_blast_db(self) -> None:
         path = filedialog.askopenfilename(
@@ -364,11 +549,17 @@ class ToolParameterDialog(tk.Toplevel):
             elif self.tool_id == "plannotate":
                 params["force_circular"] = bool(self._vars["force_circular"].get())
             elif self.tool_id == "ucsc_api":
-                params["genome"] = str(self._vars["genome"].get()).strip()
-                params["chrom"] = str(self._vars["chrom"].get()).strip()
-                params["start"] = int(str(self._vars["start"].get()).strip())
-                params["end"] = int(str(self._vars["end"].get()).strip())
-                params["track"] = str(self._vars["track"].get()).strip()
+                genome = str(self._vars["genome"].get()).strip()
+                if not genome:
+                    raise ValueError("Genome assembly is required.")
+                region_str = str(self._vars["region"].get()).strip()
+                is_zero_based = bool(self._vars["is_zero_based"].get())
+                # Validate region format and coordinate bounds before closing dialog
+                parse_ucsc_region(region_str, is_zero_based=is_zero_based)
+                params["genome"] = genome
+                params["region"] = region_str
+                params["is_zero_based"] = is_zero_based
+                params["tracks"] = list(getattr(self, "_ucsc_selected_tracks", []))
         except ValueError as exc:
             messagebox.showwarning("Invalid Parameter", f"Please check input values: {exc}", parent=self)
             return
