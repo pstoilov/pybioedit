@@ -31,7 +31,7 @@ from ..io.registry import read_sequence_file, write_sequence_file
 from ..io.trace_io import build_demo_chromatogram, load_chromatogram_file
 from ..models import SequenceRecord
 from ..models.analysis import compute_shannon_entropy
-from ..tools.aligners import run_cli_aligner
+from ..tools.aligners import find_aligner_executable, run_cli_aligner
 from .alignment_canvas import QtAlignmentCanvas
 from .icons import get_qicon
 
@@ -57,9 +57,15 @@ class _AlignerWorker(QThread):
 
     def run(self) -> None:
         try:
-            self.aligned_records = run_cli_aligner(
-                self.tool_name, self.records, configured_path=self.configured_path
+            exe = find_aligner_executable(
+                self.tool_name, configured_path=self.configured_path
             )
+            if not exe:
+                raise FileNotFoundError(
+                    f"Could not locate '{self.tool_name}' executable. "
+                    "Configure its path in Edit -> Preferences -> External Tools & APIs."
+                )
+            self.aligned_records = run_cli_aligner(self.records, exe)
             self.finished_ok.emit()
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -175,6 +181,7 @@ class QtMainWindow(QMainWindow):
 
         self._make_action("seq.edit", "Edit Selected Sequence...", self.open_sequence_editor, "seq.edit_sequence")
         self._make_action("seq.map", "Plasmid / Feature Map...", self.open_plasmid_map, "seq.plasmid_map")
+        self._make_action("seq.primers", "Design PCR Primers (Primer3)...", self.open_primer3_dialog)
         self._make_action("tool.trace", "Open Sanger Trace (.ab1/.scf)...", self.open_trace_file)
         self._make_action("tool.blast", "NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"))
         self._make_action("tool.ucsc", "UCSC Genome Browser...", lambda: self.run_tool_dialog("ucsc_api", "UCSC Genome Browser"))
@@ -196,6 +203,7 @@ class QtMainWindow(QMainWindow):
         file_m.addAction(self._actions["file.save"])
         file_m.addAction("Save As...", self.save_file_as)
         file_m.addAction(self._actions["file.export"])
+        file_m.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
         file_m.addSeparator()
         file_m.addAction("Close Window", self.close)
 
@@ -223,6 +231,7 @@ class QtMainWindow(QMainWindow):
         seq_m.addAction("New Sequence...", self.new_sequence)
         seq_m.addAction(self._actions["seq.edit"])
         seq_m.addAction(self._actions["seq.map"])
+        seq_m.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
         seq_m.addAction("Toggle Linear / Circular Topology", self.toggle_selected_topology)
         seq_m.addAction("Set Selected as Reference Row", self.set_selected_as_reference)
         seq_m.addAction("Clear Reference Row", self.clear_reference_row)
@@ -250,6 +259,7 @@ class QtMainWindow(QMainWindow):
         tools_m.addAction("Positional Entropy (Hx) Plot...", self.open_entropy_plot)
         tools_m.addSeparator()
         tools_m.addAction("Local BLAST+ Search...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"))
+        tools_m.addAction(self._actions["seq.primers"])
         tools_m.addAction("Auto-Annotate Plasmid (pLannotate)...", lambda: self.run_tool_dialog("plannotate", "Auto-Annotate Plasmid (pLannotate)"))
         tools_m.addAction(self._actions["tool.blast"])
         tools_m.addAction(self._actions["tool.ucsc"])
@@ -281,6 +291,7 @@ class QtMainWindow(QMainWindow):
             None,
             "seq.edit",
             "seq.map",
+            "seq.primers",
             "tool.trace",
             "tool.blast",
             "tool.ucsc",
@@ -376,6 +387,8 @@ class QtMainWindow(QMainWindow):
         menu.addAction("Complement", lambda: self.transform_selected("complement"))
         menu.addAction("Reverse", lambda: self.transform_selected("reverse"))
         menu.addSeparator()
+        menu.addAction("Design PCR Primers (Primer3)...", self.open_primer3_dialog)
+        menu.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
         menu.addAction("Auto-Annotate Plasmid (pLannotate)...", lambda: self.run_tool_dialog("plannotate", "Auto-Annotate Plasmid (pLannotate)"))
         menu.addAction("NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"))
         menu.exec(global_pos)
@@ -755,14 +768,78 @@ class QtMainWindow(QMainWindow):
 
         def _done() -> None:
             if worker.aligned_records:
-                self.controller.push_undo()
-                self.controller.records[:] = worker.aligned_records
-                self._refresh_canvas()
-                self.statusBar().showMessage(f"{tool_name} alignment complete.")
+                win = QtMainWindow(
+                    records=worker.aligned_records,
+                    current_file=f"{tool_name}_alignment",
+                    preferences=self.preferences,
+                )
+                win.show()
+                self._child_windows.append(win)
+                self.statusBar().showMessage(f"{tool_name} alignment opened in new window.")
 
         worker.finished_ok.connect(_done)
         worker.failed.connect(lambda msg: QMessageBox.critical(self, f"{tool_name} Error", msg))
         worker.start()
+
+    def open_sequence_print_export(self) -> None:
+        if not self.controller.records:
+            return
+        idx = max(0, min(self.controller.cursor_row, len(self.controller.records) - 1))
+        from .sequence_print_window import QtSequencePrintExportWindow
+
+        dlg = QtSequencePrintExportWindow(self.controller.records[idx], parent=self)
+        dlg.show()
+        self._child_windows.append(dlg)
+
+    def open_primer3_dialog(self) -> None:
+        if not self.controller.records:
+            return
+        from ..tools import create_default_tool_registry
+        from .primer3_dialog import QtPrimer3Dialog
+        from .tool_dialogs import QtToolJobRunnerDialog
+
+        reg = create_default_tool_registry()
+        plugin = reg.get("primer3_core")
+        if plugin is None:
+            QMessageBox.warning(self, "Tool Unavailable", "Primer3 tool plugin is not registered.")
+            return
+
+        dlg = QtPrimer3Dialog(
+            records=self.controller.records,
+            default_record_index=self.controller.cursor_row,
+            parent=self,
+        )
+        if dlg.exec() != QtPrimer3Dialog.DialogCode.Accepted or dlg.result_spec is None:
+            return
+
+        def _apply_anns(ann_map: dict) -> None:
+            self.controller.push_undo()
+            for rec in self.controller.records:
+                if rec.name in ann_map:
+                    rec.annotations.extend(a.clone() for a in ann_map[rec.name])
+            self.canvas.viewport().update()
+
+        def _open_new(recs: list[SequenceRecord], win_title: str) -> None:
+            win = QtMainWindow(records=recs, current_file=win_title, preferences=self.preferences)
+            win.show()
+            self._child_windows.append(win)
+
+        def _append(recs: list[SequenceRecord]) -> None:
+            self.controller.push_undo()
+            self.controller.records.extend(r.clone() for r in recs)
+            self._refresh_canvas()
+
+        runner = QtToolJobRunnerDialog(
+            plugin=plugin,
+            spec=dlg.result_spec,
+            preferences=self.preferences,
+            on_apply_annotations=_apply_anns,
+            on_open_new_records=_open_new,
+            on_append_records=_append,
+            parent=self,
+        )
+        runner.show()
+        self._child_windows.append(runner)
 
     def open_preferences(self) -> None:
         from .preferences_dialog import QtPreferencesDialog

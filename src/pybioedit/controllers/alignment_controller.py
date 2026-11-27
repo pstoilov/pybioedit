@@ -118,33 +118,102 @@ class AlignmentController:
         return toggled
 
     def insert_char(self, ch: str, overwrite: bool = False) -> bool:
-        if not self.records or not (0 <= self.cursor_row < len(self.records)):
+        if not self.records or not ch:
             return False
-        rec = self.records[self.cursor_row]
-        if rec.locked or not ch:
+        blk = self.normalized_block_selection()
+        if blk is not None:
+            r0, r1, c0, c1 = blk
+            rows = [r for r in range(r0, r1 + 1) if not self.records[r].locked]
+            if not rows:
+                return False
+            self.push_undo()
+            for r in rows:
+                rec = self.records[r]
+                if overwrite:
+                    while len(rec.seq) <= c1:
+                        rec.seq.append("-")
+                    for c in range(c0, c1 + 1):
+                        rec.seq[c] = ch
+                else:
+                    while len(rec.seq) < c0:
+                        rec.seq.append("-")
+                    rec.seq.insert(c0, ch)
+            if not overwrite:
+                self.block_selection = (r0, r1, c0 + 1, c1 + 1)
+                self.cursor_col = c0 + 1
+            else:
+                self.cursor_col = c1 + 1
+            return True
+
+        target_rows = (
+            sorted(r for r in self.selected_rows if 0 <= r < len(self.records) and not self.records[r].locked)
+            if len(self.selected_rows) > 1
+            else (
+                [self.cursor_row]
+                if (0 <= self.cursor_row < len(self.records) and not self.records[self.cursor_row].locked)
+                else []
+            )
+        )
+        if not target_rows:
             return False
         self.push_undo()
         col = max(0, self.cursor_col)
-        while len(rec.seq) < col:
-            rec.seq.append("-")
-        if overwrite and col < len(rec.seq):
-            rec.seq[col] = ch
-        else:
-            rec.seq.insert(col, ch)
+        for r in target_rows:
+            rec = self.records[r]
+            while len(rec.seq) < col:
+                rec.seq.append("-")
+            if overwrite and col < len(rec.seq):
+                rec.seq[col] = ch
+            else:
+                rec.seq.insert(col, ch)
         self.cursor_col = col + 1
         return True
 
     def delete_char(self, backspace: bool = False) -> bool:
-        if not self.records or not (0 <= self.cursor_row < len(self.records)):
+        if not self.records:
             return False
-        rec = self.records[self.cursor_row]
-        if rec.locked:
+        blk = self.normalized_block_selection()
+        if blk is not None:
+            r0, r1, c0, c1 = blk
+            rows = [r for r in range(r0, r1 + 1) if not self.records[r].locked]
+            if not rows:
+                return False
+            self.push_undo()
+            changed = False
+            for r in rows:
+                rec = self.records[r]
+                if c0 < len(rec.seq):
+                    del rec.seq[c0 : c1 + 1]
+                    changed = True
+            if not changed:
+                self.undo_stack.pop()
+                return False
+            self.block_selection = None
+            self.block_drag_anchor = None
+            self.cursor_col = c0
+            return True
+
+        target_rows = (
+            sorted(r for r in self.selected_rows if 0 <= r < len(self.records) and not self.records[r].locked)
+            if len(self.selected_rows) > 1
+            else (
+                [self.cursor_row]
+                if (0 <= self.cursor_row < len(self.records) and not self.records[self.cursor_row].locked)
+                else []
+            )
+        )
+        if not target_rows:
             return False
         target_col = self.cursor_col - 1 if backspace else self.cursor_col
-        if not (0 <= target_col < len(rec.seq)):
+        if target_col < 0:
+            return False
+        if not any(target_col < len(self.records[r].seq) for r in target_rows):
             return False
         self.push_undo()
-        rec.seq.pop(target_col)
+        for r in target_rows:
+            rec = self.records[r]
+            if target_col < len(rec.seq):
+                rec.seq.pop(target_col)
         if backspace:
             self.cursor_col = max(0, self.cursor_col - 1)
         return True
