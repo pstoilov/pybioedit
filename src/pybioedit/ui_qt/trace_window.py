@@ -7,19 +7,34 @@ from typing import Callable
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QAbstractScrollArea,
     QCheckBox,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
     QFileDialog,
+    QHBoxLayout,
     QInputDialog,
+    QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QToolBar,
+    QVBoxLayout,
 )
 
 from ..constants import TRACE_COLORS
 from ..controllers import TraceController
 from ..io.trace_io import encode_scf_v3
 from ..models import ChromatogramData, SequenceRecord
+from ..variant_caller import VariantCall, call_variants_against_reference, format_variants_tsv
 from .icons import get_qicon
 
 
@@ -131,6 +146,152 @@ class _QtTraceCanvas(QAbstractScrollArea):
         self.viewport().update()
 
 
+class QtVariantCallerDialog(QDialog):
+    """PySide6 Sanger-to-reference Variant Caller dialog with clickable variant table, alignment view, and TSV export."""
+
+    def __init__(
+        self,
+        chrom: ChromatogramData,
+        reference_records: list[SequenceRecord] | None = None,
+        on_jump_to_peak: Callable[[int], None] | None = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.chrom = chrom
+        self.reference_records = list(reference_records or [])
+        self._on_jump_to_peak = on_jump_to_peak
+        self._variants: list[VariantCall] = []
+
+        self.setWindowTitle(f"PyBioEdit (Qt) — Sanger Variant Caller: {chrom.name}")
+        self.resize(960, 600)
+
+        root = QVBoxLayout(self)
+
+        # Reference & threshold controls
+        ctrl = QHBoxLayout()
+        ctrl.addWidget(QLabel("Reference:", self))
+        self.ref_cb = QComboBox(self)
+        for rec in self.reference_records:
+            self.ref_cb.addItem(f"{rec.name} ({len(rec.ungapped_sequence_str)} bp)")
+        self.ref_cb.addItem("Custom / Paste Reference...")
+        self.ref_cb.currentIndexChanged.connect(self._on_ref_changed)
+        ctrl.addWidget(self.ref_cb, stretch=1)
+
+        ctrl.addWidget(QLabel("Min 2nd Peak Ratio:", self))
+        self.ratio_sb = QDoubleSpinBox(self)
+        self.ratio_sb.setRange(0.10, 0.90)
+        self.ratio_sb.setSingleStep(0.05)
+        self.ratio_sb.setValue(0.35)
+        ctrl.addWidget(self.ratio_sb)
+
+        ctrl.addWidget(QLabel("Min Phred Q:", self))
+        self.phred_sb = QSpinBox(self)
+        self.phred_sb.setRange(0, 60)
+        self.phred_sb.setValue(15)
+        ctrl.addWidget(self.phred_sb)
+
+        run_btn = QPushButton("Call Variants", self)
+        run_btn.clicked.connect(self.run_variant_calling)
+        ctrl.addWidget(run_btn)
+        root.addLayout(ctrl)
+
+        self.custom_ref_ed = QLineEdit(self)
+        self.custom_ref_ed.setPlaceholderText("Paste reference DNA sequence here if using Custom...")
+        self.custom_ref_ed.setVisible(len(self.reference_records) == 0)
+        root.addWidget(self.custom_ref_ed)
+
+        splitter = QSplitter(Qt.Orientation.Vertical, self)
+        root.addWidget(splitter, stretch=1)
+
+        self.table = QTableWidget(0, 10, splitter)
+        self.table.setHorizontalHeaderLabels(
+            ["Ref Pos", "Ref", "Trace Pos", "Call", "Type", "HGVS", "Primary", "Secondary", "Ratio", "Q"]
+        )
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.itemSelectionChanged.connect(self._on_row_selected)
+
+        self.aln_view = QPlainTextEdit(splitter)
+        self.aln_view.setReadOnly(True)
+        self.aln_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.aln_view.setFont(QFont("Courier New", 10))
+        splitter.setSizes([300, 160])
+
+        bar = QHBoxLayout()
+        self.status_lbl = QLabel("Select a reference and click 'Call Variants'.", self)
+        bar.addWidget(self.status_lbl, stretch=1)
+        exp_btn = QPushButton("Export TSV...", self)
+        exp_btn.clicked.connect(self.export_tsv)
+        bar.addWidget(exp_btn)
+        close_btn = QPushButton("Close", self)
+        close_btn.clicked.connect(self.close)
+        bar.addWidget(close_btn)
+        root.addLayout(bar)
+
+    def _on_ref_changed(self, idx: int) -> None:
+        self.custom_ref_ed.setVisible(idx >= len(self.reference_records))
+
+    def _current_ref_seq(self) -> str:
+        idx = self.ref_cb.currentIndex()
+        if 0 <= idx < len(self.reference_records):
+            return self.reference_records[idx].ungapped_sequence_str
+        return self.custom_ref_ed.text().strip()
+
+    def run_variant_calling(self) -> None:
+        ref_seq = self._current_ref_seq()
+        if not ref_seq:
+            QMessageBox.warning(self, "No Reference", "Select or paste a reference sequence first.")
+            return
+        aln_ref, aln_qry, variants = call_variants_against_reference(
+            self.chrom,
+            ref_seq,
+            secondary_ratio_threshold=float(self.ratio_sb.value()),
+            min_phred=int(self.phred_sb.value()),
+        )
+        self._variants = variants
+        self.table.setRowCount(len(variants))
+        for r_idx, v in enumerate(variants):
+            vals = [
+                str(v.ref_pos),
+                v.ref_base,
+                str(v.trace_pos) if v.trace_pos is not None else "-",
+                v.called_base,
+                v.variant_type,
+                v.hgvs_like,
+                f"{v.primary_channel} ({v.primary_height})",
+                f"{v.secondary_channel} ({v.secondary_height})",
+                f"{v.secondary_ratio:.2f}",
+                str(v.phred_q),
+            ]
+            for c_idx, val in enumerate(vals):
+                self.table.setItem(r_idx, c_idx, QTableWidgetItem(val))
+        self.table.resizeColumnsToContents()
+
+        mid = "".join("|" if a == b and a != "-" else " " for a, b in zip(aln_ref, aln_qry))
+        self.aln_view.setPlainText(f"Ref: {aln_ref}\n     {mid}\nQry: {aln_qry}")
+        self.status_lbl.setText(f"Called {len(variants)} variant(s).")
+
+    def _on_row_selected(self) -> None:
+        rows = sorted({idx.row() for idx in self.table.selectedIndexes()})
+        if not rows or self._on_jump_to_peak is None:
+            return
+        v = self._variants[rows[0]]
+        if v.trace_idx is not None:
+            self._on_jump_to_peak(v.trace_idx)
+
+    def export_tsv(self) -> None:
+        if not self._variants:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Variants TSV", f"{self.chrom.name}_variants.tsv", "TSV (*.tsv)"
+        )
+        if not path:
+            return
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(format_variants_tsv(self._variants))
+        self.status_lbl.setText(f"Exported {len(self._variants)} variant(s) to {path}")
+
+
 class QtChromatogramWindow(QMainWindow):
     """PySide6 Sanger trace viewer & peak editor."""
 
@@ -138,11 +299,13 @@ class QtChromatogramWindow(QMainWindow):
         self,
         chrom: ChromatogramData,
         on_send_to_alignment: Callable[[SequenceRecord], None] | None = None,
+        reference_records: list[SequenceRecord] | None = None,
         parent=None,
     ):
         super().__init__(parent)
         self.controller = TraceController(chrom)
         self._on_send_to_alignment = on_send_to_alignment
+        self._reference_records = list(reference_records or [])
         self.canvas = _QtTraceCanvas(self.controller, parent=self)
         self.setCentralWidget(self.canvas)
         self.canvas.status_changed.connect(self.statusBar().showMessage)
@@ -160,6 +323,7 @@ class QtChromatogramWindow(QMainWindow):
         for key, label, slot in (
             ("file.save", "Save .scf", self.save_scf),
             ("seq.edit", "Send to Alignment", self.send_to_alignment),
+            ("tool.blast", "Call Variants...", self.open_variant_caller),
             (None, "", None),
             ("edit.undo", "RevComp Trace", self._revcomp),
             ("edit.cut", "Auto-Trim Q<20", self._auto_trim),
@@ -238,3 +402,21 @@ class QtChromatogramWindow(QMainWindow):
         if self._on_send_to_alignment is not None:
             self._on_send_to_alignment(self.controller.to_sequence_record(trimmed=True))
             self.statusBar().showMessage(f"Sent {self.controller.chrom.name} to alignment")
+
+    def jump_to_peak(self, peak_idx: int) -> None:
+        locs = self.controller.chrom.peak_locs
+        if 0 <= peak_idx < len(locs):
+            self.controller.selected_peak = peak_idx
+            target_s = max(0, locs[peak_idx] - 120)
+            self.canvas.horizontalScrollBar().setValue(target_s)
+            self.canvas.viewport().update()
+
+    def open_variant_caller(self) -> None:
+        dlg = QtVariantCallerDialog(
+            self.controller.chrom,
+            reference_records=self._reference_records,
+            on_jump_to_peak=self.jump_to_peak,
+            parent=self,
+        )
+        dlg.show()
+        self._vc_dlg = dlg

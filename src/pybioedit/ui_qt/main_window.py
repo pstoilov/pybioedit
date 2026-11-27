@@ -233,6 +233,7 @@ class QtMainWindow(QMainWindow):
         seq_m.addAction(self._actions["seq.map"])
         seq_m.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
         seq_m.addAction("Toggle Linear / Circular Topology", self.toggle_selected_topology)
+        seq_m.addAction("Sorted Six Frame Translation...", self.open_six_frame_translation)
         seq_m.addAction("Set Selected as Reference Row", self.set_selected_as_reference)
         seq_m.addAction("Clear Reference Row", self.clear_reference_row)
         seq_m.addSeparator()
@@ -383,6 +384,7 @@ class QtMainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Set as Reference Row", self.set_selected_as_reference)
         menu.addAction("Toggle Translation", self.toggle_selected_translation)
+        menu.addAction("Sorted Six Frame Translation...", self.open_six_frame_translation)
         menu.addAction("Reverse Complement", lambda: self.transform_selected("revcomp"))
         menu.addAction("Complement", lambda: self.transform_selected("complement"))
         menu.addAction("Reverse", lambda: self.transform_selected("reverse"))
@@ -746,7 +748,46 @@ class QtMainWindow(QMainWindow):
             self.controller.records.append(rec)
             self._refresh_canvas()
 
-        win = QtChromatogramWindow(chrom, on_send_to_alignment=_append, parent=self)
+        win = QtChromatogramWindow(
+            chrom,
+            on_send_to_alignment=_append,
+            reference_records=self.controller.records,
+            parent=self,
+        )
+        win.show()
+        self._child_windows.append(win)
+
+    def open_six_frame_translation(self) -> None:
+        if not self.controller.records:
+            return
+        idx = max(0, min(self.controller.cursor_row, len(self.controller.records) - 1))
+        rec = self.controller.records[idx]
+        from .six_frame_window import QtSixFrameOptionsDialog, QtSortedSixFrameWindow
+
+        opt_dlg = QtSixFrameOptionsDialog(rec.name, parent=self)
+        if opt_dlg.exec() != QtSixFrameOptionsDialog.DialogCode.Accepted or opt_dlg.result_options is None:
+            return
+        mode, custom, min_nt = opt_dlg.result_options
+
+        def _open_new(recs: list[SequenceRecord], title: str) -> None:
+            win = QtMainWindow(records=recs, current_file=title, preferences=self.preferences)
+            win.show()
+            self._child_windows.append(win)
+
+        def _annotate(anns) -> None:
+            self.controller.push_undo()
+            self.controller.records[idx].annotations.extend(anns)
+            self.canvas.viewport().update()
+
+        win = QtSortedSixFrameWindow(
+            rec,
+            initiation_mode=mode,
+            custom_start_codon=custom,
+            min_nt_length=min_nt,
+            on_open_new_records=_open_new,
+            on_annotate_record=_annotate,
+            parent=self,
+        )
         win.show()
         self._child_windows.append(win)
 
