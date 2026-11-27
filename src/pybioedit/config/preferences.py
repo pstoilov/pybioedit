@@ -74,15 +74,21 @@ class UserPreferences:
         return dict(UI_THEMES.get(self.ui_theme, UI_THEMES["Classic Light"]))
 
     def resolved_nuc_colors(self) -> dict[str, tuple[str, str]]:
-        base = dict(NUC_COLOR_SCHEMES.get(self.nuc_scheme, NUC_COLOR_SCHEMES["ABI Sanger"]))
+        scheme_name = self.nuc_scheme
+        if "dark" in (self.ui_theme or "").lower() and scheme_name == "ABI Sanger":
+            scheme_name = "Dark Mode Neon"
+        base = dict(NUC_COLOR_SCHEMES.get(scheme_name, NUC_COLOR_SCHEMES["ABI Sanger"]))
         for k, pair in self.custom_nuc_colors.items():
             if isinstance(pair, (list, tuple)) and len(pair) == 2:
                 base[k.upper()] = (str(pair[0]), str(pair[1]))
         return base
 
     def resolved_aa_colors(self) -> dict[str, tuple[str, str]]:
+        scheme_name = self.aa_scheme
+        if "dark" in (self.ui_theme or "").lower() and scheme_name == "ClustalX / Chemical":
+            scheme_name = "Dark Mode ClustalX"
         base = dict(
-            AA_COLOR_SCHEMES.get(self.aa_scheme, AA_COLOR_SCHEMES["ClustalX / Chemical"])
+            AA_COLOR_SCHEMES.get(scheme_name, AA_COLOR_SCHEMES["ClustalX / Chemical"])
         )
         for k, pair in self.custom_aa_colors.items():
             if isinstance(pair, (list, tuple)) and len(pair) == 2:

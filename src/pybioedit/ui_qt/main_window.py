@@ -762,6 +762,7 @@ class QtMainWindow(QMainWindow):
             chrom,
             on_send_to_alignment=_append,
             reference_records=self.controller.records,
+            preferences=self.preferences,
             parent=self,
         )
         win.show()

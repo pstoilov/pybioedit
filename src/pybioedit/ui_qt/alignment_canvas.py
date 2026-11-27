@@ -161,17 +161,18 @@ class QtAlignmentCanvas(QAbstractScrollArea):
             grid_pen = QPen(QColor(ui_theme["grid_outline"]))
 
             # Pre-cache QColor & QPen objects outside the cell loop
-            white_col = QColor("#ffffff")
-            dark_pen = QPen(QColor("#212121"))
-            default_cell = (white_col, dark_pen)
+            is_dark = "dark" in (self.preferences.ui_theme or "").lower()
+            canvas_bg = QColor(ui_theme["canvas_bg"])
+            name_fg_pen = QPen(QColor(ui_theme["name_fg"]))
+            default_cell = (canvas_bg, name_fg_pen)
             nuc_cache = {k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in nuc_palette.items()}
             aa_cache = {k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in aa_palette.items()}
             base_cache = nuc_cache if self.seq_type == "DNA" else aa_cache
-            sel_bg = QColor("#bbdefb")
-            id_match_bg = QColor("#37474f")
+            sel_bg = QColor(ui_theme["block_sel_bg"])
+            id_match_bg = QColor("#455a64" if is_dark else "#37474f")
             id_match_pen = QPen(QColor("#ffffff"))
-            dots_pen = QPen(QColor("#607d8b"))
-            cursor_pen = QPen(QColor("#1565c0"), 2)
+            dots_pen = QPen(QColor(ui_theme["ruler_fg"]))
+            cursor_pen = QPen(QColor(ui_theme["block_sel_outline"] if is_dark else "#1565c0"), 2)
             shade_mode = self.shade_mode
             thresh = self.consensus_threshold
 
@@ -206,11 +207,11 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                         if is_match:
                             bg_col, fg_pen = id_match_bg, id_match_pen
                         else:
-                            bg_col, fg_pen = white_col, dark_pen
+                            bg_col, fg_pen = canvas_bg, name_fg_pen
                     elif shade_mode == "Dots":
                         if is_match:
                             disp_ch = "."
-                            bg_col, fg_pen = white_col, dots_pen
+                            bg_col, fg_pen = canvas_bg, dots_pen
                         else:
                             bg_col, fg_pen = row_cache.get(ch_up, default_cell)
                     else:
@@ -227,9 +228,9 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                         painter.drawRect(cell_rect.adjusted(1, 1, -1, -1))
 
             # Top ruler & consensus/reference header
-            painter.fillRect(self.name_col_w, 0, vw - self.name_col_w, self.header_h, QColor("#eceff1"))
-            hdr_pen = QPen(QColor("#37474f"))
-            cons_pen = QPen(QColor("#1a237e"))
+            painter.fillRect(self.name_col_w, 0, vw - self.name_col_w, self.header_h, QColor(ui_theme["header_bg"]))
+            hdr_pen = QPen(QColor(ui_theme["ruler_fg"]))
+            cons_pen = QPen(QColor(ui_theme["header_fg"]))
             for c_idx in range(scroll_x, end_col):
                 x0 = self.name_col_w + (c_idx - scroll_x) * eff_w
                 pos_1 = c_idx + 1
@@ -255,7 +256,7 @@ class QtAlignmentCanvas(QAbstractScrollArea):
             painter.setFont(ui_font)
             name_active_col = QColor(ui_theme["name_active_bg"])
             name_bg_col = QColor(ui_theme["name_bg"])
-            locked_pen = QPen(QColor("#b71c1c"))
+            locked_pen = QPen(QColor("#ff8a80" if is_dark else "#b71c1c"))
             for r_idx in range(scroll_y, end_row):
                 rec = records[r_idx]
                 y0 = self.header_h + (r_idx - scroll_y) * eff_h
@@ -270,7 +271,7 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                 ann_tag = f" [{len(rec.annotations)}]" if rec.annotations else ""
                 full_label = f"{ref_tag}{prefix}{rec.name}{ann_tag}"
                 elided = ui_fm.elidedText(full_label, Qt.TextElideMode.ElideRight, max(16.0, self.name_col_w - 14.0))
-                painter.setPen(locked_pen if rec.locked else dark_pen)
+                painter.setPen(locked_pen if rec.locked else name_fg_pen)
                 painter.drawText(
                     name_rect.adjusted(8, 0, -6, 0),
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -279,10 +280,10 @@ class QtAlignmentCanvas(QAbstractScrollArea):
 
             # Top-left corner header
             corner_rect = QRectF(0, 0, self.name_col_w, self.header_h)
-            painter.fillRect(corner_rect, QColor("#cfd8dc"))
-            painter.setPen(QColor("#90a4ae"))
+            painter.fillRect(corner_rect, QColor(ui_theme["corner_bg"]))
+            painter.setPen(QColor(ui_theme["splitter_fg"]))
             painter.drawRect(corner_rect)
-            painter.setPen(dark_pen)
+            painter.setPen(name_fg_pen)
             painter.drawText(QRectF(8, 4, self.name_col_w - 12, 18), Qt.AlignmentFlag.AlignLeft, f"Sequences: {total_rows}")
             painter.setPen(cons_pen)
             cons_label = f"Ref: {ref_rec.name}" if ref_rec is not None else "Consensus"
@@ -290,7 +291,7 @@ class QtAlignmentCanvas(QAbstractScrollArea):
             painter.drawText(QRectF(8, 24, self.name_col_w - 12, 18), Qt.AlignmentFlag.AlignLeft, elided_cons)
 
             # Vertical divider
-            splitter_col = QColor("#1565c0") if self._resizing_splitter else QColor("#90a4ae")
+            splitter_col = QColor("#1565c0") if self._resizing_splitter else QColor(ui_theme["splitter_fg"])
             painter.setPen(QPen(splitter_col, 3 if self._resizing_splitter else 2))
             painter.drawLine(self.name_col_w, 0, self.name_col_w, vh)
         finally:

@@ -160,8 +160,9 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         try:
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
             vw, vh = self.viewport().width(), self.viewport().height()
-            white_col = QColor("#ffffff")
-            painter.fillRect(0, 0, vw, vh, white_col)
+            ui_theme = self.preferences.resolved_ui_theme()
+            canvas_bg = QColor(ui_theme["canvas_bg"])
+            painter.fillRect(0, 0, vw, vh, canvas_bg)
 
             seq_font, cw, ch = self._metrics()
             ui_font = QFont()
@@ -173,15 +174,15 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
             aa_palette = self.preferences.resolved_aa_colors()
             palette = aa_palette if self.controller.record.is_toggled_protein else nuc_palette
 
-            default_pair = (white_col, QPen(QColor("#212121")))
+            default_pair = (canvas_bg, QPen(QColor(ui_theme["name_fg"])))
             style_cache: dict[str, tuple[QColor, QPen]] = {
                 k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in palette.items()
             }
-            sel_bg = QColor("#bbdefb")
-            pos_pen = QPen(QColor("#546e7a"))
-            ruler_pen = QPen(QColor("#78909c"), 1)
-            cursor_pen = QPen(QColor("#1565c0"), 2)
-            ann_text_pen = QPen(white_col)
+            sel_bg = QColor(ui_theme["block_sel_bg"])
+            pos_pen = QPen(QColor(ui_theme["ruler_fg"]))
+            ruler_pen = QPen(QColor(ui_theme["splitter_fg"]), 1)
+            cursor_pen = QPen(QColor(ui_theme["header_fg"]), 2)
+            ann_text_pen = QPen(QColor("#ffffff"))
             ann_color_cache: dict[str, QColor] = {}
 
             seq = self.controller.record.seq

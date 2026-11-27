@@ -1,11 +1,21 @@
-"""PySide6 Sanger Chromatogram Trace & Peak Editor backed by TraceController."""
+"""PySide6 Sanger Chromatogram Viewer & Variant Caller backed by TraceController."""
 
 from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QMouseEvent, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractScrollArea,
@@ -19,6 +29,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -30,29 +41,33 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ..config.preferences import UserPreferences, load_preferences
 from ..constants import TRACE_COLORS
 from ..controllers import TraceController
-from ..io.trace_io import encode_scf_v3
+from ..io.trace_io import encode_scf_v3, load_chromatogram_file
 from ..models import ChromatogramData, SequenceRecord
 from ..variant_caller import VariantCall, call_variants_against_reference, format_variants_tsv
 from .icons import get_qicon
 
 
 class _QtTraceCanvas(QAbstractScrollArea):
-    """HiDPI QPainter Sanger chromatogram trace and base-call editor."""
+    """QPainter 4-channel Sanger fluorescence trace canvas with Phred bars, keyboard & right-click editing."""
 
     status_changed = Signal(str)
+    context_menu_requested = Signal(object, int)
+    trace_mutated = Signal()
 
     def __init__(self, controller: TraceController, parent=None):
         super().__init__(parent)
         self.controller = controller
-        self.px_per_sample = 2.5
-        self.y_gain = 1.0
-        self.show_channels = {"A": True, "C": True, "G": True, "T": True}
+        self.px_per_sample: float = 2.4
+        self.y_gain: float = 1.0
+        self.show_channels: dict[str, bool] = {"A": True, "C": True, "G": True, "T": True}
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._sync_scrollbars()
 
     def _sync_scrollbars(self) -> None:
-        n_samp = max(1, self.controller.chrom.num_samples)
+        n_samp = self.controller.chrom.num_samples
         vis_samp = max(1, int(self.viewport().width() / max(0.2, self.px_per_sample)))
         hbar = self.horizontalScrollBar()
         hbar.setRange(0, max(0, n_samp - vis_samp))
@@ -62,104 +77,208 @@ class _QtTraceCanvas(QAbstractScrollArea):
         super().resizeEvent(event)
         self._sync_scrollbars()
 
+    def ensure_peak_visible(self, peak_idx: int) -> None:
+        locs = self.controller.chrom.peak_locs
+        if not (0 <= peak_idx < len(locs)):
+            return
+        pk = locs[peak_idx]
+        vis_samp = max(1, int(self.viewport().width() / max(0.2, self.px_per_sample)))
+        cur = self.horizontalScrollBar().value()
+        if pk < cur + 15 or pk > cur + vis_samp - 15:
+            self.horizontalScrollBar().setValue(max(0, pk - vis_samp // 3))
+
+    def step_peak(self, delta: int) -> None:
+        n = len(self.controller.chrom.bases)
+        if n <= 0:
+            return
+        self.controller.selected_peak = max(0, min(n - 1, self.controller.selected_peak + delta))
+        self.ensure_peak_visible(self.controller.selected_peak)
+        self.trace_mutated.emit()
+        self.viewport().update()
+
     def paintEvent(self, _event) -> None:
         painter = QPainter(self.viewport())
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        vw, vh = self.viewport().width(), self.viewport().height()
-        painter.fillRect(0, 0, vw, vh, QColor("#ffffff"))
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            vw, vh = self.viewport().width(), self.viewport().height()
+            painter.fillRect(0, 0, vw, vh, QColor("#ffffff"))
 
-        chrom = self.controller.chrom
-        n_samp = chrom.num_samples
-        if n_samp <= 0:
-            return
+            chrom = self.controller.chrom
+            n_samp = chrom.num_samples
+            if n_samp <= 0:
+                return
 
-        start_s = self.horizontalScrollBar().value()
-        end_s = min(n_samp, start_s + int(vw / max(0.2, self.px_per_sample)) + 4)
+            start_s = self.horizontalScrollBar().value()
+            end_s = min(n_samp, start_s + int(vw / max(0.2, self.px_per_sample)) + 4)
 
-        trace_top = 80.0
-        trace_bot = max(trace_top + 40.0, float(vh - 20))
-        trace_h = trace_bot - trace_top
+            top_band_h = 68.0
+            trace_bot = max(top_band_h + 40.0, float(vh - 14))
+            trace_h = max(20.0, trace_bot - (top_band_h + 6.0))
+            max_val = max(1, chrom.max_amplitude)
+            trim_r = chrom.trim_right if chrom.trim_right is not None else len(chrom.bases)
 
-        max_val = max(
-            (max(arr) for arr in chrom.traces.values() if arr),
-            default=100,
-        )
-        max_val = max(1, max_val)
+            # Top header band
+            painter.fillRect(QRectF(0, 0, vw, top_band_h), QColor("#f5f7f8"))
+            painter.setPen(QPen(QColor("#cfd8dc"), 1))
+            painter.drawLine(0, int(top_band_h), vw, int(top_band_h))
 
-        # Draw 4 fluorescence channels
-        for base in ("A", "C", "G", "T"):
-            if not self.show_channels.get(base, True):
-                continue
-            arr = chrom.traces.get(base) or []
-            if not arr:
-                continue
-            path = QPainterPath()
-            started = False
-            for s in range(start_s, min(end_s, len(arr))):
-                x = (s - start_s) * self.px_per_sample
-                norm = min(1.2, (arr[s] / float(max_val)) * self.y_gain)
-                y = trace_bot - norm * trace_h * 0.85
-                if not started:
-                    path.moveTo(QPointF(x, y))
-                    started = True
+            # Pre-cache colors & pens
+            trim_bg = QColor("#eceff1")
+            sel_bg = QColor("#fff9c4")
+            sel_border = QPen(QColor("#fbc02d"), 1.5)
+            guide_sel = QPen(QColor("#90a4ae"), 1, Qt.PenStyle.DashLine)
+            guide_norm = QPen(QColor("#e0e0e0"), 1, Qt.PenStyle.DashLine)
+            pos_pen = QPen(QColor("#455a64"))
+            q_hi_col = QColor("#43a047")
+            q_lo_col = QColor("#e53935")
+            edited_pen = QPen(QColor("#d84315"))
+            trimmed_pen = QPen(QColor("#9e9e9e"))
+            default_base_pen = QPen(QColor("#6a1b9a"))
+            base_pens = {k: QPen(QColor(v)) for k, v in TRACE_COLORS.items()}
+
+            base_font = QFont("Courier New", 11, QFont.Weight.Bold)
+            pos_font = QFont()
+            pos_font.setPointSize(8)
+
+            # Peak guides, trimmed shading, Phred quality bars & base calls
+            for idx, b_ch in enumerate(chrom.bases):
+                if idx >= len(chrom.peak_locs):
+                    break
+                pk = chrom.peak_locs[idx]
+                if pk < start_s - 10 or pk > end_s + 10:
+                    continue
+                x = (pk - start_s) * self.px_per_sample
+                is_trimmed = idx < chrom.trim_left or idx >= trim_r
+                is_sel = idx == self.controller.selected_peak
+                is_edited = idx in chrom.edited_indices
+
+                if is_trimmed:
+                    painter.fillRect(QRectF(x - 5.0, 0.0, 10.0, float(vh)), trim_bg)
+
+                if is_sel:
+                    painter.fillRect(QRectF(x - 8.0, 2.0, 16.0, top_band_h - 4.0), sel_bg)
+                    painter.setPen(sel_border)
+                    painter.drawRect(QRectF(x - 8.0, 2.0, 16.0, top_band_h - 4.0))
+
+                painter.setPen(guide_sel if is_sel else guide_norm)
+                painter.drawLine(int(x), int(top_band_h), int(x), int(trace_bot))
+
+                pos_1 = idx + 1
+                if pos_1 == 1 or pos_1 % 10 == 0:
+                    painter.setFont(pos_font)
+                    painter.setPen(pos_pen)
+                    painter.drawText(QRectF(x - 18.0, 2.0, 36.0, 14.0), Qt.AlignmentFlag.AlignCenter, str(pos_1))
+
+                # Phred quality bar
+                q = chrom.qualities[idx] if idx < len(chrom.qualities) else 20
+                q_h = min(22.0, (q / 60.0) * 22.0)
+                painter.fillRect(QRectF(x - 3.0, 42.0 - q_h, 6.0, q_h), q_hi_col if q >= 20 else q_lo_col)
+
+                # Base call letter
+                painter.setFont(base_font)
+                if is_trimmed:
+                    painter.setPen(trimmed_pen)
+                elif is_edited:
+                    painter.setPen(edited_pen)
                 else:
-                    path.lineTo(QPointF(x, y))
-            painter.setPen(QPen(QColor(TRACE_COLORS.get(base, "#424242")), 1.5))
-            painter.drawPath(path)
+                    painter.setPen(base_pens.get(b_ch.upper(), default_base_pen))
+                painter.drawText(QRectF(x - 10.0, 44.0, 20.0, 22.0), Qt.AlignmentFlag.AlignCenter, b_ch)
 
-        # Draw base calls & quality bars
-        base_font = QFont("Courier New", 11, QFont.Weight.Bold)
-        pos_font = QFont()
-        pos_font.setPointSize(8)
+            # Draw 4 fluorescence channels
+            for base in ("A", "C", "G", "T"):
+                if not self.show_channels.get(base, True):
+                    continue
+                arr = chrom.traces.get(base) or []
+                if not arr:
+                    continue
+                path = QPainterPath()
+                started = False
+                for s in range(start_s, min(end_s, len(arr))):
+                    x = (s - start_s) * self.px_per_sample
+                    norm = (arr[s] / float(max_val)) * self.y_gain
+                    y = trace_bot - min(trace_h, norm * trace_h)
+                    if not started:
+                        path.moveTo(QPointF(x, y))
+                        started = True
+                    else:
+                        path.lineTo(QPointF(x, y))
+                painter.setPen(QPen(QColor(TRACE_COLORS.get(base, "#424242")), 1.6))
+                painter.drawPath(path)
+        finally:
+            painter.end()
 
-        for idx, b_ch in enumerate(chrom.bases):
-            if idx >= len(chrom.peak_locs):
-                break
-            pk = chrom.peak_locs[idx]
-            if pk < start_s or pk > end_s:
-                continue
-            x = (pk - start_s) * self.px_per_sample
-            is_sel = idx == self.controller.selected_peak
-            if is_sel:
-                painter.fillRect(QRectF(x - 8, 22, 16, vh - 30), QColor(227, 242, 253, 120))
-
-            if (idx + 1) == 1 or (idx + 1) % 10 == 0:
-                painter.setFont(pos_font)
-                painter.setPen(QColor("#455a64"))
-                painter.drawText(QRectF(x - 16, 4, 32, 16), Qt.AlignmentFlag.AlignCenter, str(idx + 1))
-
-            painter.setFont(base_font)
-            is_trimmed = idx < chrom.trim_left or (chrom.trim_right is not None and idx >= chrom.trim_right)
-            col = "#9e9e9e" if is_trimmed else TRACE_COLORS.get(b_ch.upper(), "#212121")
-            painter.setPen(QColor(col))
-            painter.drawText(QRectF(x - 10, 44, 20, 22), Qt.AlignmentFlag.AlignCenter, b_ch)
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        delta = event.angleDelta().y() or event.angleDelta().x()
+        if delta:
+            step = -40 if delta > 0 else 40
+            hbar = self.horizontalScrollBar()
+            hbar.setValue(max(hbar.minimum(), min(hbar.maximum(), hbar.value() + step)))
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        self.setFocus()
         sample = self.horizontalScrollBar().value() + int(event.position().x() / max(0.2, self.px_per_sample))
-        self.controller.last_clicked_sample = max(0, sample)
+        if self.controller.chrom.num_samples > 0:
+            sample = max(0, min(self.controller.chrom.num_samples - 1, sample))
+        else:
+            sample = max(0, sample)
+        self.controller.last_clicked_sample = sample
         locs = self.controller.chrom.peak_locs
         if locs:
             nearest = min(range(len(locs)), key=lambda i: abs(locs[i] - sample))
             self.controller.selected_peak = nearest
-            base = self.controller.chrom.bases[nearest] if nearest < len(self.controller.chrom.bases) else "?"
-            self.status_changed.emit(f"Peak #{nearest + 1}: {base} (sample {locs[nearest]})")
+        self.trace_mutated.emit()
         self.viewport().update()
+
+        if event.button() == Qt.MouseButton.RightButton:
+            self.context_menu_requested.emit(event.globalPosition().toPoint(), sample)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        key = event.key()
+        mods = event.modifiers()
+        if key == Qt.Key.Key_Left:
+            self.step_peak(-1)
+            return
+        if key == Qt.Key.Key_Right:
+            self.step_peak(1)
+            return
+        if key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            if self.controller.delete_selected_peak():
+                self.trace_mutated.emit()
+                self.viewport().update()
+            return
+        if key == Qt.Key.Key_Insert:
+            self.controller.add_base_at_sample(self.controller.last_clicked_sample, "AUTO")
+            self.trace_mutated.emit()
+            self.viewport().update()
+            return
+        if not (mods & Qt.KeyboardModifier.ControlModifier):
+            ch = (event.text() or "").upper()
+            if ch and len(ch) == 1 and ch in "ACGTRYSWKMBDHVN":
+                if self.controller.change_base_call(ch, self.controller.selected_peak):
+                    self.step_peak(1)
+                return
+        super().keyPressEvent(event)
 
 
 class QtVariantCallerDialog(QDialog):
-    """PySide6 Sanger-to-reference Variant Caller dialog with clickable variant table, alignment view, and TSV export."""
+    """PySide6 Sanger-to-reference Variant Caller dialog with clickable table, alignment view, IUPAC apply, and TSV export."""
 
     def __init__(
         self,
         chrom: ChromatogramData,
         reference_records: list[SequenceRecord] | None = None,
         on_jump_to_peak: Callable[[int], None] | None = None,
+        on_trace_updated: Callable[[], None] | None = None,
         parent=None,
     ):
         super().__init__(parent)
         self.chrom = chrom
         self.reference_records = list(reference_records or [])
         self._on_jump_to_peak = on_jump_to_peak
+        self._on_trace_updated = on_trace_updated
         self._variants: list[VariantCall] = []
 
         self.setWindowTitle(f"PyBioEdit (Qt) — Sanger Variant Caller: {chrom.name}")
@@ -220,9 +339,15 @@ class QtVariantCallerDialog(QDialog):
         bar = QHBoxLayout()
         self.status_lbl = QLabel("Select a reference and click 'Call Variants'.", self)
         bar.addWidget(self.status_lbl, stretch=1)
+
+        iupac_btn = QPushButton("Apply IUPAC to Trace", self)
+        iupac_btn.clicked.connect(self.apply_iupac_to_trace)
+        bar.addWidget(iupac_btn)
+
         exp_btn = QPushButton("Export TSV...", self)
         exp_btn.clicked.connect(self.export_tsv)
         bar.addWidget(exp_btn)
+
         close_btn = QPushButton("Close", self)
         close_btn.clicked.connect(self.close)
         bar.addWidget(close_btn)
@@ -231,14 +356,15 @@ class QtVariantCallerDialog(QDialog):
     def _on_ref_changed(self, idx: int) -> None:
         self.custom_ref_ed.setVisible(idx >= len(self.reference_records))
 
-    def _current_ref_seq(self) -> str:
+    def _current_ref_name_and_seq(self) -> tuple[str, str]:
         idx = self.ref_cb.currentIndex()
         if 0 <= idx < len(self.reference_records):
-            return self.reference_records[idx].ungapped_sequence_str
-        return self.custom_ref_ed.text().strip()
+            rec = self.reference_records[idx]
+            return rec.name, rec.ungapped_sequence_str
+        return "Custom_Reference", self.custom_ref_ed.text().strip()
 
     def run_variant_calling(self) -> None:
-        ref_seq = self._current_ref_seq()
+        _ref_name, ref_seq = self._current_ref_name_and_seq()
         if not ref_seq:
             QMessageBox.warning(self, "No Reference", "Select or paste a reference sequence first.")
             return
@@ -279,6 +405,18 @@ class QtVariantCallerDialog(QDialog):
         if v.trace_idx is not None:
             self._on_jump_to_peak(v.trace_idx)
 
+    def apply_iupac_to_trace(self) -> int:
+        applied = 0
+        for v in self._variants:
+            if v.variant_type == "HET_SNP" and v.trace_idx is not None and 0 <= v.trace_idx < len(self.chrom.bases):
+                self.chrom.bases[v.trace_idx] = v.called_base
+                self.chrom.edited_indices.add(v.trace_idx)
+                applied += 1
+        if self._on_trace_updated is not None:
+            self._on_trace_updated()
+        self.status_lbl.setText(f"Updated {applied} heterozygous peak call(s) on the chromatogram.")
+        return applied
+
     def export_tsv(self) -> None:
         if not self._variants:
             return
@@ -287,33 +425,49 @@ class QtVariantCallerDialog(QDialog):
         )
         if not path:
             return
+        ref_name, _ = self._current_ref_name_and_seq()
         with open(path, "w", encoding="utf-8") as fh:
-            fh.write(format_variants_tsv(self._variants))
+            fh.write(format_variants_tsv(self._variants, ref_name, self.chrom.name))
         self.status_lbl.setText(f"Exported {len(self._variants)} variant(s) to {path}")
 
 
 class QtChromatogramWindow(QMainWindow):
-    """PySide6 Sanger trace viewer & peak editor."""
+    """PySide6 Sanger trace viewer & peak editor with full Tkinter parity."""
 
     def __init__(
         self,
         chrom: ChromatogramData,
         on_send_to_alignment: Callable[[SequenceRecord], None] | None = None,
         reference_records: list[SequenceRecord] | None = None,
+        preferences: UserPreferences | None = None,
         parent=None,
     ):
         super().__init__(parent)
+        self.preferences = preferences or load_preferences()
         self.controller = TraceController(chrom)
         self._on_send_to_alignment = on_send_to_alignment
         self._reference_records = list(reference_records or [])
+        self._icon_actions: list[tuple[str, QAction]] = []
+
         self.canvas = _QtTraceCanvas(self.controller, parent=self)
         self.setCentralWidget(self.canvas)
         self.canvas.status_changed.connect(self.statusBar().showMessage)
+        self.canvas.context_menu_requested.connect(self._show_context_menu)
+        self.canvas.trace_mutated.connect(self._refresh_status)
 
         self._build_toolbar()
         self.setWindowTitle(f"PyBioEdit (Qt) — Sanger Trace: {chrom.name}")
-        self.resize(1120, 520)
-        self.statusBar().showMessage(f"{chrom.name}: {len(chrom.bases)} base calls, {chrom.num_samples} samples")
+        self.resize(1040, 500)
+        self._refresh_status()
+
+    def _theme_icon(self, key: str):
+        return get_qicon(key, theme_name=self.preferences.ui_theme)
+
+    def refresh_icons(self, preferences: UserPreferences | None = None) -> None:
+        if preferences is not None:
+            self.preferences = preferences
+        for key, act in self._icon_actions:
+            act.setIcon(self._theme_icon(key))
 
     def _build_toolbar(self) -> None:
         tb = QToolBar("Trace Toolbar", self)
@@ -321,27 +475,39 @@ class QtChromatogramWindow(QMainWindow):
         self.addToolBar(tb)
 
         for key, label, slot in (
+            ("file.open", "Open .ab1/.scf...", self.open_trace),
             ("file.save", "Save .scf", self.save_scf),
             ("seq.edit", "Send to Alignment", self.send_to_alignment),
-            ("tool.blast", "Call Variants...", self.open_variant_caller),
+            ("tool.variants", "Call Variants...", self.open_variant_caller),
             (None, "", None),
             ("edit.undo", "RevComp Trace", self._revcomp),
             ("edit.cut", "Auto-Trim Q<20", self._auto_trim),
             ("edit.redo", "Reset Trim", self._reset_trim),
             (None, "", None),
-            ("edit.paste", "Change Base...", self._prompt_change_base),
+            ("seq.features", "Change Base...", self._prompt_change_base),
             ("file.new", "Add Missed Base", self._add_base),
             ("edit.delete", "Delete Base", self._delete_base),
             (None, "", None),
-            ("view.zoom_in", "Zoom X +", lambda: self._adjust_xzoom(1.25)),
-            ("view.zoom_out", "Zoom X -", lambda: self._adjust_xzoom(0.8)),
+            ("view.zoom_in", "Zoom +", lambda: self._adjust_xzoom(1.25)),
+            ("view.zoom_out", "Zoom -", lambda: self._adjust_xzoom(0.8)),
         ):
             if key is None:
                 tb.addSeparator()
             else:
-                act = QAction(get_qicon(key), label, self)
+                act = QAction(self._theme_icon(key), label, self)
                 act.triggered.connect(slot)
+                self._icon_actions.append((key, act))
                 tb.addAction(act)
+
+        gain_up = QAction("Gain +", self)
+        gain_up.setToolTip("Increase vertical fluorescence gain")
+        gain_up.triggered.connect(lambda: self._adjust_gain(1.25))
+        tb.addAction(gain_up)
+
+        gain_dn = QAction("Gain -", self)
+        gain_dn.setToolTip("Decrease vertical fluorescence gain")
+        gain_dn.triggered.connect(lambda: self._adjust_gain(0.8))
+        tb.addAction(gain_dn)
 
         tb.addSeparator()
         for base in ("A", "C", "G", "T"):
@@ -350,39 +516,125 @@ class QtChromatogramWindow(QMainWindow):
             chk.toggled.connect(lambda checked, b=base: self._toggle_channel(b, checked))
             tb.addWidget(chk)
 
+    def _refresh_status(self) -> None:
+        chrom = self.controller.chrom
+        trim_r = chrom.trim_right if chrom.trim_right is not None else len(chrom.bases)
+        if chrom.bases and 0 <= self.controller.selected_peak < len(chrom.bases):
+            idx = self.controller.selected_peak
+            b = chrom.bases[idx]
+            q = chrom.qualities[idx] if idx < len(chrom.qualities) else 0
+            pk = chrom.peak_locs[idx] if idx < len(chrom.peak_locs) else 0
+            self.statusBar().showMessage(
+                f"Trace: {chrom.name} | Base {idx + 1}/{len(chrom.bases)}: '{b}' "
+                f"(Phred Q={q}, Sample={pk}) | Trim: [{chrom.trim_left + 1}..{trim_r}] | "
+                f"Type A/C/G/T/IUPAC to edit peak, Insert/Del to add/remove peak"
+            )
+        else:
+            self.statusBar().showMessage(
+                f"{chrom.name}: {len(chrom.bases)} bases, {chrom.num_samples} samples"
+            )
+
+    def _build_context_menu(self, clicked_sample: int) -> QMenu:
+        menu = QMenu(self)
+        chrom = self.controller.chrom
+        sel = self.controller.selected_peak
+        if chrom.bases and 0 <= sel < len(chrom.bases):
+            cur_b = chrom.bases[sel]
+            menu.addAction(f"Change Base #{sel + 1} ('{cur_b}')...", self._prompt_change_base)
+            for b_opt in ("A", "C", "G", "T", "N"):
+                menu.addAction(
+                    f"Set Base #{sel + 1} to {b_opt}",
+                    lambda bb=b_opt, pk=sel: self._set_base_call(bb, pk),
+                )
+            menu.addSeparator()
+        menu.addAction(
+            f"Add Base at Sample {clicked_sample} (Auto Peak)",
+            lambda sp=clicked_sample: self._add_base_at(sp, "AUTO"),
+        )
+        menu.addAction(
+            f"Add Base 'N' at Sample {clicked_sample}",
+            lambda sp=clicked_sample: self._add_base_at(sp, "N"),
+        )
+        if chrom.bases and 0 <= sel < len(chrom.bases):
+            menu.addSeparator()
+            menu.addAction(f"Delete Selected Base #{sel + 1}", self._delete_base)
+        return menu
+
+    def _show_context_menu(self, global_pos: QPoint, clicked_sample: int) -> None:
+        menu = self._build_context_menu(clicked_sample)
+        menu.exec(global_pos)
+
     def _toggle_channel(self, base: str, checked: bool) -> None:
         self.canvas.show_channels[base] = checked
         self.canvas.viewport().update()
 
     def _adjust_xzoom(self, factor: float) -> None:
-        self.canvas.px_per_sample = max(0.4, min(12.0, self.canvas.px_per_sample * factor))
+        self.canvas.px_per_sample = max(0.5, min(14.0, self.canvas.px_per_sample * factor))
         self.canvas._sync_scrollbars()
+        self.canvas.viewport().update()
+
+    def _adjust_gain(self, factor: float) -> None:
+        self.canvas.y_gain = max(0.15, min(15.0, self.canvas.y_gain * factor))
+        self.canvas.viewport().update()
+
+    def _set_base_call(self, base_ch: str, peak_idx: int) -> None:
+        if self.controller.change_base_call(base_ch, peak_idx):
+            self._refresh_status()
+            self.canvas.viewport().update()
+
+    def _add_base_at(self, sample_pos: int, base_ch: str) -> None:
+        self.controller.add_base_at_sample(sample_pos, base_ch)
+        self._refresh_status()
         self.canvas.viewport().update()
 
     def _revcomp(self) -> None:
         self.controller.reverse_complement()
+        self._refresh_status()
         self.canvas.viewport().update()
 
     def _auto_trim(self) -> None:
-        self.controller.auto_trim_quality(min_q=20)
+        self.controller.auto_trim_quality(20)
+        self._refresh_status()
         self.canvas.viewport().update()
 
     def _reset_trim(self) -> None:
         self.controller.reset_trim()
+        self._refresh_status()
         self.canvas.viewport().update()
 
     def _prompt_change_base(self) -> None:
-        val, ok = QInputDialog.getText(self, "Change Base Call", "New IUPAC base (A/C/G/T/N/R/Y/...):")
-        if ok and val and self.controller.change_base_call(val):
-            self.canvas.viewport().update()
+        val, ok = QInputDialog.getText(self, "Change Base Call", "Enter IUPAC nucleotide (A/C/G/T/N/R/Y/...):")
+        if ok and val.strip():
+            self._set_base_call(val.strip()[0], self.controller.selected_peak)
 
     def _add_base(self) -> None:
-        self.controller.add_base_at_sample(self.controller.last_clicked_sample, "AUTO")
-        self.canvas.viewport().update()
+        self._add_base_at(self.controller.last_clicked_sample, "AUTO")
 
     def _delete_base(self) -> None:
         if self.controller.delete_selected_peak():
+            self._refresh_status()
             self.canvas.viewport().update()
+
+    def open_trace(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Sanger Chromatogram",
+            "",
+            "Chromatograms (*.ab1 *.abi *.scf);;All Files (*)",
+        )
+        if not path:
+            return
+        try:
+            chrom = load_chromatogram_file(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Chromatogram Error", str(exc))
+            return
+        self.controller = TraceController(chrom)
+        self.canvas.controller = self.controller
+        self.canvas._sync_scrollbars()
+        self.setWindowTitle(f"PyBioEdit (Qt) — Sanger Trace: {chrom.name}")
+        self._refresh_status()
+        self.canvas.viewport().update()
 
     def save_scf(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -391,12 +643,12 @@ class QtChromatogramWindow(QMainWindow):
         if not path:
             return
         try:
-            data = encode_scf_v3(self.controller.chrom)
+            raw = encode_scf_v3(self.controller.chrom)
             with open(path, "wb") as fh:
-                fh.write(data)
+                fh.write(raw)
             self.statusBar().showMessage(f"Saved SCF to {path}")
         except Exception as exc:
-            QMessageBox.critical(self, "Save SCF Error", str(exc))
+            QMessageBox.critical(self, "Save Error", str(exc))
 
     def send_to_alignment(self) -> None:
         if self._on_send_to_alignment is not None:
@@ -407,15 +659,20 @@ class QtChromatogramWindow(QMainWindow):
         locs = self.controller.chrom.peak_locs
         if 0 <= peak_idx < len(locs):
             self.controller.selected_peak = peak_idx
-            target_s = max(0, locs[peak_idx] - 120)
-            self.canvas.horizontalScrollBar().setValue(target_s)
+            self.canvas.ensure_peak_visible(peak_idx)
+            self._refresh_status()
             self.canvas.viewport().update()
 
     def open_variant_caller(self) -> None:
+        def _on_trace_updated() -> None:
+            self._refresh_status()
+            self.canvas.viewport().update()
+
         dlg = QtVariantCallerDialog(
             self.controller.chrom,
             reference_records=self._reference_records,
             on_jump_to_peak=self.jump_to_peak,
+            on_trace_updated=_on_trace_updated,
             parent=self,
         )
         dlg.show()
