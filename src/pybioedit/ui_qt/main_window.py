@@ -33,7 +33,7 @@ from ..models import SequenceRecord
 from ..models.analysis import compute_shannon_entropy
 from ..tools.aligners import find_aligner_executable, run_cli_aligner
 from .alignment_canvas import QtAlignmentCanvas
-from .icons import get_qicon
+from .icons import apply_qt_theme_palette, get_qicon
 
 
 def _demo_records() -> list[SequenceRecord]:
@@ -157,7 +157,7 @@ class QtMainWindow(QMainWindow):
         slot,
         shortcut_id: str | None = None,
     ) -> QAction:
-        act = QAction(get_qicon(key), label, self)
+        act = QAction(get_qicon(key, theme_name=self.preferences.ui_theme), label, self)
         act.triggered.connect(slot)
         if shortcut_id:
             act.setShortcut(self._shortcut(shortcut_id))
@@ -357,6 +357,16 @@ class QtMainWindow(QMainWindow):
     def _update_title(self) -> None:
         name = os.path.basename(self.current_file) if self.current_file else "Untitled"
         self.setWindowTitle(f"PyBioEdit (Qt) — {name}")
+
+    def refresh_icons(self) -> None:
+        for key, act in self._actions.items():
+            act.setIcon(get_qicon(key, theme_name=self.preferences.ui_theme))
+        for w in list(self._child_windows):
+            if hasattr(w, "refresh_icons"):
+                try:
+                    w.refresh_icons(self.preferences)
+                except TypeError:
+                    w.refresh_icons()
 
     def _refresh_canvas(self) -> None:
         self.canvas._sync_scrollbars()
@@ -887,6 +897,8 @@ class QtMainWindow(QMainWindow):
 
         def _apply(prefs: UserPreferences) -> None:
             self.preferences = prefs
+            apply_qt_theme_palette(QApplication.instance(), prefs.ui_theme)
+            self.refresh_icons()
             self.canvas.set_preferences(prefs)
             self.shade_combo.setCurrentText(prefs.default_shade_mode)
             self.thresh_spin.setValue(prefs.consensus_threshold)
@@ -968,6 +980,7 @@ def launch_qt_app(files: list[str] | None = None) -> int:
     )
     app = QApplication.instance() or QApplication(sys.argv)
     prefs = load_preferences()
+    apply_qt_theme_palette(app, prefs.ui_theme)
 
     windows: list[QtMainWindow] = []
     for path in files or []:

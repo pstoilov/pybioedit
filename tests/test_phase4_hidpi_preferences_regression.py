@@ -16,9 +16,10 @@ def _extract_canvas_font_sizes(canvas, tkfont_mod) -> set[int]:
         raw = canvas.itemcget(item, "font")
         if not raw:
             continue
+        # Check configured font size (immune to OS DPI/fontconfig rounding of .actual("size"))
         try:
-            sizes.add(abs(int(tkfont_mod.Font(root=canvas, font=raw).actual("size"))))
-            continue
+            fobj = tkfont_mod.Font(root=canvas, font=raw)
+            sizes.add(abs(int(fobj.cget("size"))))
         except Exception:
             pass
         for tok in str(raw).split():

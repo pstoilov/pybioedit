@@ -56,7 +56,7 @@ class TestQtParityStep2(unittest.TestCase):
         a2 = SequenceAnnotation(label="F2", name="F2", start=10, end=30, category="Promoter")
         a3 = SequenceAnnotation(label="F3", name="F3", start=25, end=40, category="Primer")
         placed = pack([a1, a2, a3], 0, 60)
-        lanes = {ann.label: lane for lane, _s, _e, ann in placed}
+        lanes = {ann.label: lane for lane, _s, _e, _segs, ann in placed}
         self.assertNotEqual(lanes["F1"], lanes["F2"])
         self.assertEqual(lanes["F3"], lanes["F1"])
 

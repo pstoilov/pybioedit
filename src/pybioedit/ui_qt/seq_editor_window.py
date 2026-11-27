@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QFontMetricsF, QKeyEvent, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSpinBox,
@@ -36,19 +37,25 @@ def _pack_line_annotations(
     annotations: list[SequenceAnnotation],
     start_i: int,
     end_i: int,
-) -> list[tuple[int, int, int, SequenceAnnotation]]:
-    """Assign overlapping annotations on [start_i, end_i) to stacked non-overlapping lanes."""
-    spans: list[tuple[int, int, SequenceAnnotation]] = []
+    seq_len: int | None = None,
+) -> list[tuple[int, int, int, list[tuple[int, int]], SequenceAnnotation]]:
+    """Assign overlapping annotations on [start_i, end_i) to stacked lanes, preserving multi-exon segments."""
+    spans: list[tuple[int, int, list[tuple[int, int]], SequenceAnnotation]] = []
     for ann in annotations:
-        a_s = max(start_i, ann.start - 1)
-        a_e = min(end_i - 1, ann.end - 1)
+        segs = ann.resolved_segments(seq_len)
+        if not segs:
+            continue
+        feat_s = segs[0][0] - 1
+        feat_e = segs[-1][1] - 1
+        a_s = max(start_i, feat_s)
+        a_e = min(end_i - 1, feat_e)
         if a_e >= a_s:
-            spans.append((a_s, a_e, ann))
+            spans.append((a_s, a_e, segs, ann))
     spans.sort(key=lambda t: (t[0], -(t[1] - t[0])))
 
     lane_ends: list[int] = []
-    placed: list[tuple[int, int, int, SequenceAnnotation]] = []
-    for a_s, a_e, ann in spans:
+    placed: list[tuple[int, int, int, list[tuple[int, int]], SequenceAnnotation]] = []
+    for a_s, a_e, segs, ann in spans:
         assigned = None
         for lane_idx, last_end in enumerate(lane_ends):
             if a_s > last_end:
@@ -58,14 +65,16 @@ def _pack_line_annotations(
         if assigned is None:
             assigned = len(lane_ends)
             lane_ends.append(a_e)
-        placed.append((assigned, a_s, a_e, ann))
+        placed.append((assigned, a_s, a_e, segs, ann))
     return placed
 
 
 class _QtSeqEditorCanvas(QAbstractScrollArea):
-    """Wrapped chunk-of-10 sequence & stacked-annotation canvas with numbered ruler using QPainter."""
+    """Wrapped chunk-of-10 sequence & stacked-annotation canvas with numbered ruler and drag selection."""
 
     status_changed = Signal(str)
+    context_menu_requested = Signal(object, object, int)
+    annotation_double_clicked = Signal(int)
     BLOCK_SIZE = 10
 
     def __init__(
@@ -84,6 +93,9 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         self.lane_h = 15.0
         self.lane_gap = 3.0
         self._line_rects: list[tuple[float, float, int, int]] = []
+        self._ann_hit_rects: list[tuple[QRectF, int]] = []
+        self._sel_anchor: int | None = None
+        self._dragging: bool = False
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._sync_scrollbars()
 
@@ -99,15 +111,6 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         ch = max(18.0, fm.height() + 6.0)
         return seq_font, cw, ch
 
-    def _line_height_for(self, line_idx: int, ch: float) -> float:
-        n = len(self.controller.record.seq)
-        start_i = line_idx * self.residues_per_line
-        end_i = min(n, start_i + self.residues_per_line)
-        placed = _pack_line_annotations(self.controller.record.annotations, start_i, end_i)
-        num_lanes = (max(p[0] for p in placed) + 1) if placed else 0
-        feats_h = num_lanes * (self.lane_h + self.lane_gap) + (6.0 if num_lanes else 0.0)
-        return self.ruler_h + ch + feats_h + 14.0
-
     def _sync_scrollbars(self) -> None:
         _f, _cw, ch = self._metrics()
         n = len(self.controller.record.seq)
@@ -121,6 +124,36 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._sync_scrollbars()
+
+    def _xy_to_seq_idx(self, x: float, y: float) -> int:
+        _f, cw, _ch = self._metrics()
+        left_margin = 68.0
+        block_gap = 10.0
+        rel_x = max(0.0, x - left_margin)
+        block_px = self.BLOCK_SIZE * cw + block_gap
+        blk = int(rel_x // block_px)
+        rem = rel_x - blk * block_px
+        off = min(
+            self.residues_per_line - 1,
+            blk * self.BLOCK_SIZE + min(self.BLOCK_SIZE - 1, int(rem // cw)),
+        )
+
+        target_start = self.verticalScrollBar().value() * self.residues_per_line
+        for y0, y1, s_i, _e_i in self._line_rects:
+            if y0 <= y <= y1:
+                target_start = s_i
+                break
+        else:
+            if self._line_rects:
+                if y < self._line_rects[0][0]:
+                    target_start = self._line_rects[0][2]
+                elif y > self._line_rects[-1][1]:
+                    target_start = self._line_rects[-1][2]
+
+        n = len(self.controller.record.seq)
+        if n <= 0:
+            return 0
+        return max(0, min(n - 1, target_start + off))
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self.viewport())
@@ -165,6 +198,8 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
                 return left_margin + off * cw + (off // self.BLOCK_SIZE) * block_gap
 
             self._line_rects = []
+            self._ann_hit_rects = []
+            ann_id_map = {id(a): idx for idx, a in enumerate(self.controller.record.annotations)}
             cur_y = 8.0
             for line_idx in range(scroll_line, total_lines):
                 if cur_y > vh:
@@ -224,64 +259,189 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
                         painter.setPen(cursor_pen)
                         painter.drawLine(int(x0), int(seq_y), int(x0), int(seq_y + ch))
 
-                # Stacked non-overlapping feature bars
-                placed = _pack_line_annotations(self.controller.record.annotations, start_i, end_i)
+                # Stacked non-overlapping feature bars (with discontinuous exon blocks + dashed intron connector)
+                placed = _pack_line_annotations(
+                    self.controller.record.annotations, start_i, end_i, seq_len=n
+                )
                 base_bar_y = seq_y + ch + 4.0
-                for lane_idx, a_s, a_e, ann in placed:
+                for lane_idx, a_s, a_e, segs, ann in placed:
                     bar_y = base_bar_y + lane_idx * (self.lane_h + self.lane_gap)
-                    bx0 = x_for_offset(a_s - start_i)
-                    bx1 = x_for_offset(a_e - start_i) + cw
-                    bar_rect = QRectF(bx0, bar_y, max(8.0, bx1 - bx0), self.lane_h)
                     col_key = ann.color or "#1565c0"
                     bar_col = ann_color_cache.get(col_key)
                     if bar_col is None:
                         bar_col = QColor(col_key)
                         ann_color_cache[col_key] = bar_col
-                    painter.fillRect(bar_rect, bar_col)
-                    painter.setFont(ruler_font)
-                    painter.setPen(ann_text_pen)
-                    painter.drawText(
-                        bar_rect.adjusted(3, 0, -2, 0),
-                        Qt.AlignmentFlag.AlignVCenter,
-                        ann.label,
-                    )
+
+                    # Dashed intron connector across full clipped span when feature has >1 segment
+                    if len(segs) > 1:
+                        conn_x0 = x_for_offset(a_s - start_i)
+                        conn_x1 = x_for_offset(a_e - start_i) + cw
+                        mid_y = int(round(bar_y + self.lane_h / 2.0))
+                        painter.setPen(QPen(bar_col, 2.0, Qt.PenStyle.DashLine))
+                        painter.drawLine(int(conn_x0), mid_y, int(conn_x1), mid_y)
+
+                    # Draw each exon segment clipped to this line
+                    labeled = False
+                    for seg_s_1, seg_e_1 in segs:
+                        s_clip = max(start_i, seg_s_1 - 1)
+                        e_clip = min(end_i - 1, seg_e_1 - 1)
+                        if e_clip < s_clip:
+                            continue
+                        bx0 = x_for_offset(s_clip - start_i)
+                        bx1 = x_for_offset(e_clip - start_i) + cw
+                        bar_rect = QRectF(bx0, bar_y, max(8.0, bx1 - bx0), self.lane_h)
+                        painter.fillRect(bar_rect, bar_col)
+                        orig_idx = ann_id_map.get(id(ann))
+                        if orig_idx is not None:
+                            self._ann_hit_rects.append((bar_rect, orig_idx))
+                        if not labeled:
+                            painter.setFont(ruler_font)
+                            painter.setPen(ann_text_pen)
+                            painter.drawText(
+                                bar_rect.adjusted(3, 0, -2, 0),
+                                Qt.AlignmentFlag.AlignVCenter,
+                                ann.label,
+                            )
+                            labeled = True
 
                 num_lanes = (max(p[0] for p in placed) + 1) if placed else 0
-                line_total_h = self.ruler_h + ch + num_lanes * (self.lane_h + self.lane_gap) + (6.0 if num_lanes else 0.0) + 14.0
+                line_total_h = (
+                    self.ruler_h
+                    + ch
+                    + num_lanes * (self.lane_h + self.lane_gap)
+                    + (6.0 if num_lanes else 0.0)
+                    + 14.0
+                )
                 self._line_rects.append((cur_y, cur_y + line_total_h, start_i, end_i))
                 cur_y += line_total_h
         finally:
             painter.end()
 
+    def _hit_test_annotation(self, x: float, y: float) -> int | None:
+        for rect, ann_idx in reversed(self._ann_hit_rects):
+            if rect.contains(x, y):
+                return ann_idx
+        return None
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position()
+            ann_idx = self._hit_test_annotation(pos.x(), pos.y())
+            if ann_idx is not None:
+                self.annotation_double_clicked.emit(ann_idx)
+                return
+        super().mouseDoubleClickEvent(event)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
-        _f, cw, _ch = self._metrics()
-        left_margin = 68.0
-        block_gap = 10.0
-        rel_x = max(0.0, pos.x() - left_margin)
-        block_px = self.BLOCK_SIZE * cw + block_gap
-        blk = int(rel_x // block_px)
-        rem = rel_x - blk * block_px
-        off = min(self.residues_per_line - 1, blk * self.BLOCK_SIZE + min(self.BLOCK_SIZE - 1, int(rem // cw)))
-
-        target_start = self.verticalScrollBar().value() * self.residues_per_line
-        for y0, y1, s_i, _e_i in self._line_rects:
-            if y0 <= pos.y() <= y1:
-                target_start = s_i
-                break
-
-        idx = max(0, min(len(self.controller.record.seq), target_start + off))
-        self.controller.cursor_pos = idx
-        self.controller.selection = None
-        self.status_changed.emit(f"Cursor at 1-based position {idx + 1}")
+        if event.button() == Qt.MouseButton.RightButton:
+            ann_idx = self._hit_test_annotation(pos.x(), pos.y())
+            clicked_idx = self._xy_to_seq_idx(pos.x(), pos.y())
+            gpos = event.globalPosition().toPoint()
+            self.context_menu_requested.emit(gpos, ann_idx, clicked_idx)
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        idx = self._xy_to_seq_idx(pos.x(), pos.y())
+        mods = event.modifiers()
+        if mods & Qt.KeyboardModifier.ShiftModifier:
+            anchor = self._sel_anchor if self._sel_anchor is not None else self.controller.cursor_pos
+            self._sel_anchor = anchor
+            self.controller.cursor_pos = idx
+            lo, hi = min(anchor, idx), max(anchor, idx)
+            self.controller.selection = (lo, hi)
+            self.status_changed.emit(f"Selected {lo + 1}..{hi + 1} ({hi - lo + 1} residues)")
+        else:
+            self._sel_anchor = idx
+            self.controller.cursor_pos = idx
+            self.controller.selection = None
+            self._dragging = True
+            self.status_changed.emit(f"Cursor at 1-based position {idx + 1}")
         self.viewport().update()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if not self._dragging or self._sel_anchor is None:
+            return
+        pos = event.position()
+        idx = self._xy_to_seq_idx(pos.x(), pos.y())
+        self.controller.cursor_pos = idx
+        lo, hi = min(self._sel_anchor, idx), max(self._sel_anchor, idx)
+        self.controller.selection = (lo, hi)
+        self.status_changed.emit(f"Selected {lo + 1}..{hi + 1} ({hi - lo + 1} residues)")
+        self.viewport().update()
+
+    def mouseReleaseEvent(self, _event: QMouseEvent) -> None:
+        self._dragging = False
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
-        if key == Qt.Key.Key_Left:
-            self.controller.cursor_pos = max(0, self.controller.cursor_pos - 1)
-        elif key == Qt.Key.Key_Right:
-            self.controller.cursor_pos = min(len(self.controller.record.seq), self.controller.cursor_pos + 1)
+        mods = event.modifiers()
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        n = len(self.controller.record.seq)
+
+        if ctrl and key == Qt.Key.Key_A:
+            if n > 0:
+                self._sel_anchor = 0
+                self.controller.selection = (0, n - 1)
+                self.controller.cursor_pos = n - 1
+                self.status_changed.emit(f"Selected all {n} residues")
+                self.viewport().update()
+            return
+        if ctrl and key == Qt.Key.Key_C:
+            txt = self.controller.copy_selection_text()
+            if txt:
+                QApplication.clipboard().setText(txt)
+                self.status_changed.emit(f"Copied {len(txt)} residue(s)")
+            return
+        if ctrl and key == Qt.Key.Key_X:
+            txt = self.controller.cut_selection_text()
+            if txt:
+                QApplication.clipboard().setText(txt)
+                self._sync_scrollbars()
+                self.viewport().update()
+                self.status_changed.emit(f"Cut {len(txt)} residue(s)")
+            return
+        if ctrl and key == Qt.Key.Key_V:
+            raw = QApplication.clipboard().text()
+            if raw and self.controller.insert_text(raw, overwrite=(self.edit_mode == "overwrite")):
+                self._sync_scrollbars()
+                self.viewport().update()
+            return
+        if ctrl and key == Qt.Key.Key_Z:
+            if self.controller.undo():
+                self._sync_scrollbars()
+                self.viewport().update()
+            return
+        if ctrl and key == Qt.Key.Key_Y:
+            if self.controller.redo():
+                self._sync_scrollbars()
+                self.viewport().update()
+            return
+
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
+            old_pos = self.controller.cursor_pos
+            if key == Qt.Key.Key_Left:
+                new_pos = max(0, old_pos - 1)
+            elif key == Qt.Key.Key_Right:
+                new_pos = min(max(0, n - 1 if shift else n), old_pos + 1)
+            elif key == Qt.Key.Key_Up:
+                new_pos = max(0, old_pos - self.residues_per_line)
+            else:
+                new_pos = min(max(0, n - 1 if shift else n), old_pos + self.residues_per_line)
+
+            if shift and n > 0:
+                if self._sel_anchor is None or self.controller.selection is None:
+                    self._sel_anchor = min(n - 1, old_pos)
+                self.controller.cursor_pos = min(n - 1, new_pos)
+                lo, hi = min(self._sel_anchor, self.controller.cursor_pos), max(self._sel_anchor, self.controller.cursor_pos)
+                self.controller.selection = (lo, hi)
+                self.status_changed.emit(f"Selected {lo + 1}..{hi + 1} ({hi - lo + 1} residues)")
+            else:
+                self._sel_anchor = new_pos
+                self.controller.cursor_pos = new_pos
+                self.controller.selection = None
+                self.status_changed.emit(f"Cursor at 1-based position {new_pos + 1}")
         elif key == Qt.Key.Key_Backspace:
             self.controller.delete_selection_or_char(backspace=True)
         elif key == Qt.Key.Key_Delete:
@@ -295,7 +455,6 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
                 return
         self._sync_scrollbars()
         self.viewport().update()
-
 
 class QtAnnotationDialog(QDialog):
     """Modal dialog for creating or editing a SequenceAnnotation feature."""
@@ -429,7 +588,10 @@ class QtSequenceEditorWindow(QMainWindow):
         self.canvas = _QtSeqEditorCanvas(self.controller, self.preferences, parent=self)
         self.setCentralWidget(self.canvas)
         self.canvas.status_changed.connect(self.statusBar().showMessage)
+        self.canvas.context_menu_requested.connect(self._show_context_menu)
+        self.canvas.annotation_double_clicked.connect(self.edit_annotation_at)
 
+        self._icon_actions: list[tuple[str, QAction]] = []
         self._build_toolbar()
         self.setWindowTitle(f"PyBioEdit (Qt) — Sequence Editor: {self.controller.record.name}")
         self.resize(980, 640)
@@ -438,14 +600,29 @@ class QtSequenceEditorWindow(QMainWindow):
             f"{len(self.controller.record.annotations)} annotation(s))"
         )
 
+    def _theme_icon(self, key: str):
+        return get_qicon(key, theme_name=self.preferences.ui_theme)
+
+    def _track_action(self, key: str, act: QAction) -> QAction:
+        self._icon_actions.append((key, act))
+        return act
+
+    def refresh_icons(self, preferences: UserPreferences | None = None) -> None:
+        if preferences is not None:
+            self.preferences = preferences
+            self.canvas.preferences = preferences
+        for key, act in self._icon_actions:
+            act.setIcon(self._theme_icon(key))
+        self.canvas.viewport().update()
+
     def _build_toolbar(self) -> None:
         tb = QToolBar("Sequence Editor Toolbar", self)
         tb.setIconSize(QSize(18, 18))
         self.addToolBar(tb)
 
-        apply_act = QAction(get_qicon("file.save"), "Apply & Close", self)
+        apply_act = QAction(self._theme_icon("file.save"), "Apply & Close", self)
         apply_act.triggered.connect(self.apply_and_close)
-        tb.addAction(apply_act)
+        tb.addAction(self._track_action("file.save", apply_act))
 
         tb.addSeparator()
         self.name_edit = QLineEdit(self.controller.record.name, tb)
@@ -461,42 +638,42 @@ class QtSequenceEditorWindow(QMainWindow):
             ("edit.copy", "Copy", self._copy),
             ("edit.paste", "Paste", self._paste),
         ):
-            act = QAction(get_qicon(key), label, self)
+            act = QAction(self._theme_icon(key), label, self)
             act.triggered.connect(slot)
-            tb.addAction(act)
+            tb.addAction(self._track_action(key, act))
 
         tb.addSeparator()
-        find_act = QAction(get_qicon("tool.blast"), "Find Motif...", self)
+        find_act = QAction(self._theme_icon("tool.blast"), "Find Motif...", self)
         find_act.triggered.connect(self._find_motif)
-        tb.addAction(find_act)
+        tb.addAction(self._track_action("tool.blast", find_act))
 
-        add_f = QAction(get_qicon("seq.features"), "Add Feature...", self)
+        add_f = QAction(self._theme_icon("seq.features"), "Add Feature...", self)
         add_f.triggered.connect(self.add_feature_dialog)
-        tb.addAction(add_f)
+        tb.addAction(self._track_action("seq.features", add_f))
 
-        edit_f = QAction(get_qicon("seq.edit"), "Edit Feature...", self)
+        edit_f = QAction(self._theme_icon("seq.edit"), "Edit Feature...", self)
         edit_f.triggered.connect(self.edit_feature_dialog)
-        tb.addAction(edit_f)
+        tb.addAction(self._track_action("seq.edit", edit_f))
 
-        del_f = QAction(get_qicon("edit.delete"), "Delete Feature...", self)
+        del_f = QAction(self._theme_icon("edit.delete"), "Delete Feature...", self)
         del_f.triggered.connect(self.delete_feature_dialog)
-        tb.addAction(del_f)
+        tb.addAction(self._track_action("edit.delete", del_f))
 
-        map_act = QAction(get_qicon("seq.map"), "Plasmid / Feature Map", self)
+        map_act = QAction(self._theme_icon("seq.map"), "Plasmid / Feature Map", self)
         map_act.triggered.connect(self._open_plasmid_map)
-        tb.addAction(map_act)
+        tb.addAction(self._track_action("seq.map", map_act))
 
-        exp_act = QAction(get_qicon("file.export"), "Export Graphic (SVG/PDF/PNG)...", self)
+        exp_act = QAction(self._theme_icon("file.export"), "Export Graphic (SVG/PDF/PNG)...", self)
         exp_act.triggered.connect(self._open_print_export)
-        tb.addAction(exp_act)
+        tb.addAction(self._track_action("file.export", exp_act))
 
         tb.addSeparator()
-        zi = QAction(get_qicon("view.zoom_in"), "Zoom In", self)
+        zi = QAction(self._theme_icon("view.zoom_in"), "Zoom In", self)
         zi.triggered.connect(lambda: self.canvas.zoom(2))
-        tb.addAction(zi)
-        zo = QAction(get_qicon("view.zoom_out"), "Zoom Out", self)
+        tb.addAction(self._track_action("view.zoom_in", zi))
+        zo = QAction(self._theme_icon("view.zoom_out"), "Zoom Out", self)
         zo.triggered.connect(lambda: self.canvas.zoom(-2))
-        tb.addAction(zo)
+        tb.addAction(self._track_action("view.zoom_out", zo))
 
     def _on_name_changed(self, text: str) -> None:
         self.controller.record.name = text.strip() or self.controller.record.name
@@ -538,6 +715,125 @@ class QtSequenceEditorWindow(QMainWindow):
             else:
                 self.statusBar().showMessage(f"Found '{motif}' at {found[0] + 1}..{found[1] + 1}")
                 self.canvas.viewport().update()
+
+    def _delete_selection(self) -> None:
+        if self.controller.delete_selection_or_char(backspace=False):
+            self.canvas._sync_scrollbars()
+            self.canvas.viewport().update()
+
+    def _select_all(self) -> None:
+        n = len(self.controller.record.seq)
+        if n > 0:
+            self.canvas._sel_anchor = 0
+            self.controller.selection = (0, n - 1)
+            self.controller.cursor_pos = n - 1
+            self.statusBar().showMessage(f"Selected all {n} residues")
+            self.canvas.viewport().update()
+
+    def select_feature_sequence(self, ann_index: int) -> None:
+        anns = self.controller.record.annotations
+        n = len(self.controller.record.seq)
+        if not (0 <= ann_index < len(anns)) or n <= 0:
+            return
+        ann = anns[ann_index]
+        segs = ann.resolved_segments(n)
+        if segs:
+            s0 = max(0, min(n - 1, segs[0][0] - 1))
+            s1 = max(s0, min(n - 1, segs[-1][1] - 1))
+        else:
+            s0 = max(0, min(n - 1, ann.start - 1))
+            s1 = max(s0, min(n - 1, ann.end - 1))
+        self.canvas._sel_anchor = s0
+        self.controller.selection = (s0, s1)
+        self.controller.cursor_pos = s1
+        self.statusBar().showMessage(f"Selected feature '{ann.label}' ({s0 + 1}..{s1 + 1})")
+        self.canvas.viewport().update()
+
+    def add_feature_at(self, start_1: int, end_1: int) -> None:
+        seq_len = max(1, len(self.controller.record.seq))
+        s1 = max(1, min(seq_len, start_1))
+        e1 = max(s1, min(seq_len, end_1))
+        dlg = QtAnnotationDialog(seq_len, default_start=s1, default_end=e1, parent=self)
+        if dlg.exec() == QtAnnotationDialog.DialogCode.Accepted and dlg.result_annotation is not None:
+            self.controller.add_annotation(dlg.result_annotation)
+            self.canvas._sync_scrollbars()
+            self.canvas.viewport().update()
+            self.statusBar().showMessage(f"Added feature '{dlg.result_annotation.label}'")
+
+    def edit_annotation_at(self, ann_index: int) -> None:
+        anns = self.controller.record.annotations
+        if not (0 <= ann_index < len(anns)):
+            return
+        ann = anns[ann_index]
+        dlg = QtAnnotationDialog(max(1, len(self.controller.record.seq)), initial=ann, parent=self)
+        if dlg.exec() == QtAnnotationDialog.DialogCode.Accepted and dlg.result_annotation is not None:
+            self.controller.update_annotation(ann_index, dlg.result_annotation)
+            self.canvas._sync_scrollbars()
+            self.canvas.viewport().update()
+            self.statusBar().showMessage(f"Updated feature '{dlg.result_annotation.label}'")
+
+    def delete_annotation_at(self, ann_index: int) -> None:
+        anns = self.controller.record.annotations
+        if not (0 <= ann_index < len(anns)):
+            return
+        lbl = anns[ann_index].label
+        if self.controller.delete_annotation(ann_index):
+            self.canvas._sync_scrollbars()
+            self.canvas.viewport().update()
+            self.statusBar().showMessage(f"Deleted feature '{lbl}'")
+
+    def _build_context_menu(self, ann_idx: int | None, clicked_idx: int) -> QMenu:
+        menu = QMenu(self)
+        sel = self.controller.normalized_selection()
+        seq_len = max(1, len(self.controller.record.seq))
+
+        if sel is not None:
+            s0, s1 = sel
+            menu.addAction(
+                f"Add Feature ({s0 + 1}..{s1 + 1})...",
+                lambda a=s0 + 1, b=s1 + 1: self.add_feature_at(a, b),
+            )
+        else:
+            pos_1 = max(1, min(seq_len, clicked_idx + 1))
+            menu.addAction(
+                "Add Feature...",
+                lambda p=pos_1: self.add_feature_at(p, min(seq_len, p + 19)),
+            )
+
+        anns = self.controller.record.annotations
+        if ann_idx is not None and 0 <= ann_idx < len(anns):
+            ann = anns[ann_idx]
+            menu.addSeparator()
+            menu.addAction(
+                f"Select Feature Sequence '{ann.label}'",
+                lambda idx=ann_idx: self.select_feature_sequence(idx),
+            )
+            menu.addAction(
+                f"Edit Feature '{ann.label}'...",
+                lambda idx=ann_idx: self.edit_annotation_at(idx),
+            )
+            menu.addAction(
+                f"Delete Feature '{ann.label}'",
+                lambda idx=ann_idx: self.delete_annotation_at(idx),
+            )
+        elif anns:
+            menu.addAction("Edit Feature...", self.edit_feature_dialog)
+            menu.addAction("Delete Feature...", self.delete_feature_dialog)
+
+        menu.addSeparator()
+        menu.addAction("Cut", self._cut)
+        menu.addAction("Copy", self._copy)
+        menu.addAction("Paste", self._paste)
+        menu.addAction("Delete", self._delete_selection)
+        menu.addAction("Select All", self._select_all)
+        menu.addSeparator()
+        menu.addAction("Undo", self._undo)
+        menu.addAction("Redo", self._redo)
+        return menu
+
+    def _show_context_menu(self, global_pos: QPoint, ann_idx: int | None, clicked_idx: int) -> None:
+        menu = self._build_context_menu(ann_idx, clicked_idx)
+        menu.exec(global_pos)
 
     def add_feature_dialog(self) -> None:
         sel = self.controller.normalized_selection()

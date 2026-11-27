@@ -1,8 +1,10 @@
-"""Centralized QtAwesome (MDI6) icon registry and theme-aware QIcon loader."""
+"""Centralized QtAwesome (MDI6) icon registry and dark/light theme-aware QIcon loader."""
 
 from __future__ import annotations
 
 from typing import Any
+
+from ..config.themes import UI_THEMES
 
 # Semantic action key -> QtAwesome Material Design Icons 6 identifier
 QT_ICON_MAP: dict[str, str] = {
@@ -31,14 +33,94 @@ QT_ICON_MAP: dict[str, str] = {
     "app.preferences": "mdi6.cog-outline",
 }
 
+LIGHT_ICON_COLORS: tuple[str, str] = ("#263238", "#90a4ae")
+DARK_ICON_COLORS: tuple[str, str] = ("#eceff1", "#78909c")
+
+
+def _hex_is_dark(hex_color: str) -> bool:
+    s = (hex_color or "").strip().lstrip("#")
+    if len(s) != 6:
+        return False
+    try:
+        r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    except ValueError:
+        return False
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 128.0
+
+
+def is_dark_ui_theme(theme_name: str | None = None) -> bool:
+    """Return True if the selected PyBioEdit UI theme or active OS Qt palette is dark."""
+    if theme_name:
+        if "dark" in theme_name.lower():
+            return True
+        theme = UI_THEMES.get(theme_name)
+        if theme and _hex_is_dark(theme.get("canvas_bg", "#ffffff")):
+            return True
+    try:
+        from PySide6.QtGui import QPalette
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is not None:
+            win_col = app.palette().color(QPalette.ColorRole.Window)
+            if win_col.isValid() and win_col.lightness() < 128:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def resolve_icon_colors(theme_name: str | None = None) -> tuple[str, str]:
+    """Return (active_hex, disabled_hex) with high contrast for the current light or dark theme."""
+    return DARK_ICON_COLORS if is_dark_ui_theme(theme_name) else LIGHT_ICON_COLORS
+
+
+def apply_qt_theme_palette(app: Any, theme_name: str | None) -> None:
+    """Apply a dark QPalette when BioEdit Dark is chosen, or restore default palette for light themes."""
+    try:
+        from PySide6.QtGui import QColor, QPalette
+    except Exception:
+        return
+
+    if app is None:
+        return
+
+    if theme_name and "dark" in theme_name.lower():
+        pal = QPalette()
+        pal.setColor(QPalette.ColorRole.Window, QColor("#25262a"))
+        pal.setColor(QPalette.ColorRole.WindowText, QColor("#eceff1"))
+        pal.setColor(QPalette.ColorRole.Base, QColor("#1e1f22"))
+        pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#2b2d30"))
+        pal.setColor(QPalette.ColorRole.ToolTipBase, QColor("#2c2f36"))
+        pal.setColor(QPalette.ColorRole.ToolTipText, QColor("#eceff1"))
+        pal.setColor(QPalette.ColorRole.Text, QColor("#eceff1"))
+        pal.setColor(QPalette.ColorRole.Button, QColor("#2c2f36"))
+        pal.setColor(QPalette.ColorRole.ButtonText, QColor("#eceff1"))
+        pal.setColor(QPalette.ColorRole.BrightText, QColor("#ff8a80"))
+        pal.setColor(QPalette.ColorRole.Highlight, QColor("#1976d2"))
+        pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+        app.setPalette(pal)
+    else:
+        # Restore the style's standard palette (respects OS light/dark default)
+        try:
+            app.setPalette(app.style().standardPalette())
+        except Exception:
+            pass
+
 
 def get_qicon(
     action_key: str,
-    color: str = "#263238",
-    color_disabled: str = "#90a4ae",
+    color: str | None = None,
+    color_disabled: str | None = None,
+    theme_name: str | None = None,
 ) -> Any:
     """Return a theme-tinted QIcon via QtAwesome, falling back to an empty QIcon if unavailable."""
     from PySide6.QtGui import QIcon
+
+    if color is None or color_disabled is None:
+        auto_c, auto_dis = resolve_icon_colors(theme_name)
+        color = color or auto_c
+        color_disabled = color_disabled or auto_dis
 
     icon_name = QT_ICON_MAP.get(action_key, action_key)
     try:

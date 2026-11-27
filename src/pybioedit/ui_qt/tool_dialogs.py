@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import threading
 from typing import Any, Callable
 
@@ -611,6 +612,27 @@ class QtToolJobRunnerDialog(QDialog):
                         self._retrieve_selected_subjects,
                     )
 
+        total_anns = sum(len(v) for v in result.added_annotations.values())
+        if total_anns > 0 and self.on_apply_annotations is not None and not is_blast:
+            if self.plugin.tool_id == "primer3_core":
+                if self.table.rowCount() > 0:
+                    self.table.selectRow(0)
+                self._insert_action_button(
+                    "Annotate Selected Primers/Probes",
+                    self._apply_selected_primer3_annotations,
+                )
+            else:
+                self._insert_action_button(
+                    f"Apply {total_anns} Annotation(s) to Sequence",
+                    lambda: self._apply_all_annotations(result.added_annotations),
+                )
+
+        if result.tabular_rows and self.plugin.tool_id == "primer3_core":
+            self._insert_action_button(
+                "Add Selected Primers/Probes to Alignment",
+                self._export_primer3_to_alignment,
+            )
+
         if result.columns and result.tabular_rows:
             self._insert_action_button("Export Table (TSV/CSV)", self._export_table)
 
@@ -702,6 +724,110 @@ class QtToolJobRunnerDialog(QDialog):
         worker.finished_ok.connect(_done)
         worker.failed.connect(lambda m: QMessageBox.critical(self, "NCBI Retrieval Failed", m))
         worker.start()
+
+    def _selected_primer3_set_numbers(self) -> set[int]:
+        if self.job_result is None:
+            return set()
+        rows = sorted({idx.row() for idx in self.table.selectedIndexes()})
+        nums: set[int] = set()
+        for r in rows:
+            if 0 <= r < len(self.job_result.tabular_rows):
+                try:
+                    nums.add(int(self.job_result.tabular_rows[r][0]))
+                except (ValueError, IndexError):
+                    pass
+        return nums
+
+    def _apply_all_annotations(self, ann_map: dict[str, list[SequenceAnnotation]]) -> None:
+        if self.on_apply_annotations is None:
+            return
+        self.on_apply_annotations(ann_map)
+        total = sum(len(v) for v in ann_map.values())
+        self.status_lbl.setText(f"Applied {total} annotation(s) to sequence.")
+
+    def _apply_selected_primer3_annotations(self) -> None:
+        if self.on_apply_annotations is None or self.job_result is None:
+            return
+        selected_sets = self._selected_primer3_set_numbers()
+        if not selected_sets:
+            QMessageBox.information(
+                self,
+                "No Set Selected",
+                "Select one or more primer/probe set rows in the table first.",
+            )
+            return
+        filtered: dict[str, list[SequenceAnnotation]] = {}
+        for rec_name, anns in self.job_result.added_annotations.items():
+            matched: list[SequenceAnnotation] = []
+            for ann in anns:
+                m = re.search(r"\[Set#(\d+)\]", ann.notes or "")
+                if m and int(m.group(1)) in selected_sets:
+                    matched.append(ann)
+            if matched:
+                filtered[rec_name] = matched
+        self.on_apply_annotations(filtered)
+        total = sum(len(v) for v in filtered.values())
+        self.status_lbl.setText(
+            f"Annotated sequence with {total} primer/probe feature(s) from set(s) {sorted(selected_sets)}."
+        )
+
+    def _build_primer3_sequence_records(self) -> list[SequenceRecord]:
+        if self.job_result is None:
+            return []
+        selected_sets = self._selected_primer3_set_numbers()
+        target_rows = [
+            r
+            for r in self.job_result.tabular_rows
+            if (not selected_sets or int(r[0]) in selected_sets)
+        ]
+        seq_name = (
+            self.spec.records[self.spec.target_record_index].name
+            if self.spec.records
+            else "Template"
+        )
+        out_recs: list[SequenceRecord] = []
+        for row in target_rows:
+            set_num = row[0]
+            fwd_raw = str(row[2] or "").replace("[", "").replace("]", "").strip()
+            rev_raw = str(row[6] or "").replace("[", "").replace("]", "").strip()
+            probe_raw = str(row[10] or "").replace("[", "").replace("]", "").strip()
+            if fwd_raw and fwd_raw != "-":
+                out_recs.append(
+                    SequenceRecord.from_str(
+                        f"{seq_name}_Set{set_num}_Fwd",
+                        fwd_raw,
+                        description=f"Primer3 Set {set_num} Forward primer (Tm={row[3]}C)",
+                    )
+                )
+            if rev_raw and rev_raw != "-":
+                out_recs.append(
+                    SequenceRecord.from_str(
+                        f"{seq_name}_Set{set_num}_Rev",
+                        rev_raw,
+                        description=f"Primer3 Set {set_num} Reverse primer (Tm={row[7]}C)",
+                    )
+                )
+            if probe_raw and probe_raw != "-":
+                out_recs.append(
+                    SequenceRecord.from_str(
+                        f"{seq_name}_Set{set_num}_Probe",
+                        probe_raw,
+                        description=f"Primer3 Set {set_num} Probe (Tm={row[11]}C, GC={row[12]})",
+                    )
+                )
+        return out_recs
+
+    def _export_primer3_to_alignment(self) -> None:
+        recs = self._build_primer3_sequence_records()
+        if not recs:
+            QMessageBox.information(self, "No Oligos", "No primer or probe sequences available to add.")
+            return
+        if self.on_append_records is not None:
+            self.on_append_records(recs)
+            self.status_lbl.setText(f"Added {len(recs)} primer/probe sequence(s) to alignment.")
+        elif self.on_open_new_records is not None:
+            self.on_open_new_records(recs, "Primer3 Oligos")
+            self.status_lbl.setText(f"Opened {len(recs)} primer/probe sequence(s) in new window.")
 
     def _export_table(self) -> None:
         if self.job_result is None:
