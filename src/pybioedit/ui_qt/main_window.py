@@ -1,27 +1,37 @@
-"""PySide6 QMainWindow shell for PyBioEdit with QtAwesome toolbar icons and native HiDPI."""
+"""PySide6 QMainWindow shell for PyBioEdit with QtAwesome toolbar icons and full alignment parity."""
 
 from __future__ import annotations
 
 import os
 import sys
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QThread, Signal
+from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
+    QDoubleSpinBox,
     QFileDialog,
+    QInputDialog,
+    QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QToolBar,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ..config.keybindings import DEFAULT_KEYBINDINGS, tk_shortcut_to_portable
 from ..config.preferences import UserPreferences, load_preferences
 from ..controllers import AlignmentController
+from ..io.alignment_io import render_alignment_svg
 from ..io.registry import read_sequence_file, write_sequence_file
-from ..io.trace_io import load_chromatogram_file
+from ..io.trace_io import build_demo_chromatogram, load_chromatogram_file
 from ..models import SequenceRecord
+from ..models.analysis import compute_shannon_entropy
+from ..tools.aligners import run_cli_aligner
 from .alignment_canvas import QtAlignmentCanvas
 from .icons import get_qicon
 
@@ -32,6 +42,73 @@ def _demo_records() -> list[SequenceRecord]:
         SequenceRecord.from_str("Demo_Seq_2", "ATGGCCATTGTAATGGGCCGCTGAAAGG-TGCCCGATAG"),
         SequenceRecord.from_str("Demo_Seq_3", "ATGGCCATTGTAATGGGCTGCTGAAAGGGTGCCCGATAG"),
     ]
+
+
+class _AlignerWorker(QThread):
+    finished_ok = Signal()
+    failed = Signal(str)
+
+    def __init__(self, tool_name: str, records: list[SequenceRecord], configured_path: str = "", parent=None):
+        super().__init__(parent)
+        self.tool_name = tool_name
+        self.records = [r.clone() for r in records]
+        self.configured_path = configured_path
+        self.aligned_records: list[SequenceRecord] = []
+
+    def run(self) -> None:
+        try:
+            self.aligned_records = run_cli_aligner(
+                self.tool_name, self.records, configured_path=self.configured_path
+            )
+            self.finished_ok.emit()
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class _EntropyPlotWidget(QWidget):
+    def __init__(self, entropies: list[float], parent=None):
+        super().__init__(parent)
+        self.entropies = entropies
+        self.setMinimumSize(640, 260)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        try:
+            w, h = self.width(), self.height()
+            painter.fillRect(0, 0, w, h, QColor("#ffffff"))
+            if not self.entropies:
+                return
+            pad_l, pad_r, pad_t, pad_b = 44.0, 16.0, 16.0, 28.0
+            plot_w = max(10.0, w - pad_l - pad_r)
+            plot_h = max(10.0, h - pad_t - pad_b)
+            max_h = max(2.0, max(self.entropies))
+
+            painter.setPen(QPen(QColor("#90a4ae"), 1))
+            painter.drawRect(QRectF(pad_l, pad_t, plot_w, plot_h))
+
+            n = len(self.entropies)
+            bar_w = max(1.0, plot_w / max(1, n))
+            bar_col = QColor("#1565c0")
+            for idx, val in enumerate(self.entropies):
+                bh = (val / max_h) * plot_h
+                x0 = pad_l + idx * bar_w
+                painter.fillRect(QRectF(x0, pad_t + plot_h - bh, max(1.0, bar_w - 0.5), bh), bar_col)
+        finally:
+            painter.end()
+
+
+class QtEntropyPlotDialog(QDialog):
+    """Simple HiDPI Positional Shannon Entropy (Hx) plot dialog."""
+
+    def __init__(self, records: list[SequenceRecord], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Positional Entropy (Hx) Plot")
+        self.resize(740, 340)
+        entropies = compute_shannon_entropy(records)
+        lay = QVBoxLayout(self)
+        avg_h = (sum(entropies) / len(entropies)) if entropies else 0.0
+        lay.addWidget(QLabel(f"Columns: {len(entropies)} | Mean Hx: {avg_h:.3f} bits | Max Hx: {max(entropies, default=0.0):.3f} bits", self))
+        lay.addWidget(_EntropyPlotWidget(entropies, self), stretch=1)
 
 
 class QtMainWindow(QMainWindow):
@@ -47,17 +124,19 @@ class QtMainWindow(QMainWindow):
         self.preferences = preferences or load_preferences()
         self.current_file = current_file
         self.controller = AlignmentController(records=records if records is not None else _demo_records())
+        self._child_windows: list[QWidget] = []
 
         self.canvas = QtAlignmentCanvas(self.controller, self.preferences, parent=self)
         self.setCentralWidget(self.canvas)
         self.canvas.status_changed.connect(self.statusBar().showMessage)
+        self.canvas.context_menu_requested.connect(self._show_sequence_context_menu)
 
         self._actions: dict[str, QAction] = {}
         self._build_actions()
         self._build_menus()
         self._build_toolbar()
 
-        self.resize(1120, 680)
+        self.resize(1180, 700)
         self._update_title()
         self.statusBar().showMessage("PyBioEdit (PySide6) ready")
 
@@ -80,50 +159,98 @@ class QtMainWindow(QMainWindow):
         return act
 
     def _build_actions(self) -> None:
-        self._make_action("file.new", "New Alignment", self.new_alignment, "file.new_alignment")
-        self._make_action("file.open", "Open...", self.open_file, "file.open")
+        self._make_action("file.new", "New Empty Alignment (New Window)", self.new_alignment_window, "file.new_alignment")
+        self._make_action("file.open", "Open Alignment / Sequence...", self.open_file, "file.open")
         self._make_action("file.save", "Save", self.save_file, "file.save")
+        self._make_action("file.export", "Export Publication SVG...", self.export_alignment_svg)
+
         self._make_action("edit.undo", "Undo", self.undo, "edit.undo")
         self._make_action("edit.redo", "Redo", self.redo, "edit.redo")
         self._make_action("edit.cut", "Cut Fragment", self.cut_fragment, "edit.cut_fragment")
-        self._make_action("edit.copy", "Copy Selected", self.copy_selected, "edit.copy_sequences")
+        self._make_action("edit.copy", "Copy Selected Sequence(s)", self.copy_selected, "edit.copy_sequences")
         self._make_action("edit.paste", "Paste", self.paste_clipboard, "edit.paste_sequences")
-        self._make_action("view.zoom_in", "Zoom In", lambda: self.canvas.zoom(2))
-        self._make_action("view.zoom_out", "Zoom Out", lambda: self.canvas.zoom(-2))
+        self._make_action("edit.delete", "Delete Selected Sequence(s)", self.delete_selected_sequences, "edit.delete_sequences")
+        self._make_action("edit.lock", "Toggle Lock Selected", self.toggle_lock_selected, "edit.toggle_lock")
+        self._make_action("app.preferences", "Preferences...", self.open_preferences, "edit.preferences")
+
         self._make_action("seq.edit", "Edit Selected Sequence...", self.open_sequence_editor, "seq.edit_sequence")
         self._make_action("seq.map", "Plasmid / Feature Map...", self.open_plasmid_map, "seq.plasmid_map")
         self._make_action("tool.trace", "Open Sanger Trace (.ab1/.scf)...", self.open_trace_file)
-        self._make_action("app.preferences", "Preferences...", self.open_preferences, "edit.preferences")
         self._make_action("tool.blast", "NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"))
         self._make_action("tool.ucsc", "UCSC Genome Browser...", lambda: self.run_tool_dialog("ucsc_api", "UCSC Genome Browser"))
         self._make_action("tool.contig", "Contig Assembly (OLC)...", self.open_contig_assembler)
+        self._make_action("view.zoom_in", "Zoom In", lambda: self.canvas.zoom(2))
+        self._make_action("view.zoom_out", "Zoom Out", lambda: self.canvas.zoom(-2))
 
     def _build_menus(self) -> None:
         mb = self.menuBar()
+
         file_m = mb.addMenu("&File")
         file_m.addAction(self._actions["file.new"])
         file_m.addAction(self._actions["file.open"])
-        file_m.addAction(self._actions["file.save"])
+        file_m.addAction("Import Sequences into Current Window...", self.import_sequences)
         file_m.addSeparator()
-        file_m.addAction("Quit", self.close)
+        file_m.addAction(self._actions["tool.trace"])
+        file_m.addAction("Open Demo Sanger Trace", self.open_demo_trace)
+        file_m.addSeparator()
+        file_m.addAction(self._actions["file.save"])
+        file_m.addAction("Save As...", self.save_file_as)
+        file_m.addAction(self._actions["file.export"])
+        file_m.addSeparator()
+        file_m.addAction("Close Window", self.close)
 
         edit_m = mb.addMenu("&Edit")
         edit_m.addAction(self._actions["edit.undo"])
         edit_m.addAction(self._actions["edit.redo"])
         edit_m.addSeparator()
         edit_m.addAction(self._actions["edit.cut"])
+        edit_m.addAction("Copy Fragment", self.copy_fragment)
         edit_m.addAction(self._actions["edit.copy"])
         edit_m.addAction(self._actions["edit.paste"])
+        edit_m.addAction("Select All Sequences", self.select_all_sequences)
+        edit_m.addSeparator()
+        edit_m.addAction("Insert Gap at Cursor", self.insert_gap_at_cursor)
+        edit_m.addAction("Strip All-Gap Columns", self.strip_all_gap_columns)
+        edit_m.addAction("Pad All Sequences to Equal Length", self.pad_all_sequences)
+        edit_m.addSeparator()
+        edit_m.addAction(self._actions["edit.lock"])
+        edit_m.addAction("Rename Selected Sequence...", self.rename_selected_sequence)
+        edit_m.addAction(self._actions["edit.delete"])
         edit_m.addSeparator()
         edit_m.addAction(self._actions["app.preferences"])
 
         seq_m = mb.addMenu("&Sequence")
+        seq_m.addAction("New Sequence...", self.new_sequence)
         seq_m.addAction(self._actions["seq.edit"])
         seq_m.addAction(self._actions["seq.map"])
+        seq_m.addAction("Toggle Linear / Circular Topology", self.toggle_selected_topology)
+        seq_m.addAction("Set Selected as Reference Row", self.set_selected_as_reference)
+        seq_m.addAction("Clear Reference Row", self.clear_reference_row)
         seq_m.addSeparator()
-        seq_m.addAction(self._actions["tool.trace"])
+        seq_m.addAction("Reverse Complement (Selected)", lambda: self.transform_selected("revcomp"))
+        seq_m.addAction("Reverse Complement (All)", self.reverse_complement_all)
+        seq_m.addAction("Complement (Selected)", lambda: self.transform_selected("complement"))
+        seq_m.addAction("Reverse (Selected)", lambda: self.transform_selected("reverse"))
+        seq_m.addAction("DNA -> RNA (T to U)", lambda: self.dna_rna_convert(to_rna=True))
+        seq_m.addAction("RNA -> DNA (U to T)", lambda: self.dna_rna_convert(to_rna=False))
+        seq_m.addSeparator()
+        seq_m.addAction("Toggle Translation (Selected)", self.toggle_selected_translation)
+        seq_m.addAction("Translate Alignment (Frame 1)", lambda: self.translate_alignment(0))
+        seq_m.addAction("Translate Alignment (Frame 2)", lambda: self.translate_alignment(1))
+        seq_m.addAction("Translate Alignment (Frame 3)", lambda: self.translate_alignment(2))
+        seq_m.addSeparator()
+        seq_m.addAction("Sort by Sequence Name", self.sort_by_name)
+        seq_m.addAction("Sort by Residue at Cursor Column", self.sort_by_cursor_col)
 
         tools_m = mb.addMenu("&Tools")
+        tools_m.addAction("Align with MAFFT (Local CLI)", lambda: self.run_local_aligner("mafft"))
+        tools_m.addAction("Align with MUSCLE (Local CLI)", lambda: self.run_local_aligner("muscle"))
+        tools_m.addAction("Align with Clustal Omega (Local CLI)", lambda: self.run_local_aligner("clustalo"))
+        tools_m.addSeparator()
+        tools_m.addAction("Positional Entropy (Hx) Plot...", self.open_entropy_plot)
+        tools_m.addSeparator()
+        tools_m.addAction("Local BLAST+ Search...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"))
+        tools_m.addAction("Auto-Annotate Plasmid (pLannotate)...", lambda: self.run_tool_dialog("plannotate", "Auto-Annotate Plasmid (pLannotate)"))
         tools_m.addAction(self._actions["tool.blast"])
         tools_m.addAction(self._actions["tool.ucsc"])
         tools_m.addSeparator()
@@ -143,12 +270,14 @@ class QtMainWindow(QMainWindow):
             "file.new",
             "file.open",
             "file.save",
+            "file.export",
             None,
             "edit.undo",
             "edit.redo",
             "edit.cut",
             "edit.copy",
             "edit.paste",
+            "edit.lock",
             None,
             "seq.edit",
             "seq.map",
@@ -166,6 +295,16 @@ class QtMainWindow(QMainWindow):
                 tb.addAction(self._actions[key])
 
         tb.addSeparator()
+        self.edit_mode_combo = QComboBox(tb)
+        self.edit_mode_combo.addItems(["Insert", "Overwrite"])
+        self.edit_mode_combo.currentTextChanged.connect(self._on_edit_mode_changed)
+        tb.addWidget(self.edit_mode_combo)
+
+        self.tool_mode_combo = QComboBox(tb)
+        self.tool_mode_combo.addItems(["Edit", "Slide"])
+        self.tool_mode_combo.currentTextChanged.connect(self._on_tool_mode_changed)
+        tb.addWidget(self.tool_mode_combo)
+
         self.type_combo = QComboBox(tb)
         self.type_combo.addItems(["DNA", "AA"])
         self.type_combo.currentTextChanged.connect(self._on_seq_type_changed)
@@ -177,6 +316,20 @@ class QtMainWindow(QMainWindow):
         self.shade_combo.currentTextChanged.connect(self._on_shade_changed)
         tb.addWidget(self.shade_combo)
 
+        self.thresh_spin = QDoubleSpinBox(tb)
+        self.thresh_spin.setRange(0.30, 1.00)
+        self.thresh_spin.setSingleStep(0.05)
+        self.thresh_spin.setValue(self.preferences.consensus_threshold)
+        self.thresh_spin.setToolTip("Consensus identity threshold for Identity / Dots shading")
+        self.thresh_spin.valueChanged.connect(self._on_thresh_changed)
+        tb.addWidget(self.thresh_spin)
+
+    def _on_edit_mode_changed(self, val: str) -> None:
+        self.canvas.edit_mode = val.lower()
+
+    def _on_tool_mode_changed(self, val: str) -> None:
+        self.canvas.tool_mode = val.lower()
+
     def _on_seq_type_changed(self, value: str) -> None:
         self.canvas.seq_type = value
         self.canvas.viewport().update()
@@ -185,17 +338,53 @@ class QtMainWindow(QMainWindow):
         self.canvas.shade_mode = value
         self.canvas.viewport().update()
 
+    def _on_thresh_changed(self, value: float) -> None:
+        self.canvas.consensus_threshold = float(value)
+        self.canvas.viewport().update()
+
     def _update_title(self) -> None:
         name = os.path.basename(self.current_file) if self.current_file else "Untitled"
         self.setWindowTitle(f"PyBioEdit (Qt) — {name}")
 
-    def new_alignment(self) -> None:
-        self.controller = AlignmentController(records=[])
-        self.canvas.controller = self.controller
-        self.current_file = None
-        self._update_title()
+    def _refresh_canvas(self) -> None:
         self.canvas._sync_scrollbars()
         self.canvas.viewport().update()
+
+    def _target_rows(self) -> list[int]:
+        if self.controller.selected_rows:
+            return sorted(r for r in self.controller.selected_rows if 0 <= r < len(self.controller.records))
+        if 0 <= self.controller.cursor_row < len(self.controller.records):
+            return [self.controller.cursor_row]
+        return []
+
+    def _show_sequence_context_menu(self, global_pos: QPoint, row: int) -> None:
+        if not (0 <= row < len(self.controller.records)):
+            return
+        menu = QMenu(self)
+        menu.addAction("Edit Sequence...", self.open_sequence_editor)
+        menu.addAction("Plasmid / Feature Map...", self.open_plasmid_map)
+        menu.addSeparator()
+        menu.addAction("Copy Sequence(s)", self.copy_selected)
+        menu.addAction("Paste Sequence(s)", self.paste_clipboard)
+        menu.addAction("Rename Sequence...", self.rename_selected_sequence)
+        menu.addAction("Toggle Lock", self.toggle_lock_selected)
+        menu.addAction("Delete Sequence(s)", self.delete_selected_sequences)
+        menu.addSeparator()
+        menu.addAction("Set as Reference Row", self.set_selected_as_reference)
+        menu.addAction("Toggle Translation", self.toggle_selected_translation)
+        menu.addAction("Reverse Complement", lambda: self.transform_selected("revcomp"))
+        menu.addAction("Complement", lambda: self.transform_selected("complement"))
+        menu.addAction("Reverse", lambda: self.transform_selected("reverse"))
+        menu.addSeparator()
+        menu.addAction("Auto-Annotate Plasmid (pLannotate)...", lambda: self.run_tool_dialog("plannotate", "Auto-Annotate Plasmid (pLannotate)"))
+        menu.addAction("NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"))
+        menu.exec(global_pos)
+
+    # --- File actions ---
+    def new_alignment_window(self) -> None:
+        win = QtMainWindow(records=[], current_file=None, preferences=self.preferences)
+        win.show()
+        self._child_windows.append(win)
 
     def open_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -215,45 +404,91 @@ class QtMainWindow(QMainWindow):
         self.canvas.controller = self.controller
         self.current_file = path
         self._update_title()
-        self.canvas._sync_scrollbars()
-        self.canvas.viewport().update()
+        self._refresh_canvas()
         self.statusBar().showMessage(f"Loaded {len(recs)} sequence(s) from {os.path.basename(path)}")
 
-    def save_file(self) -> None:
-        path = self.current_file
-        if not path:
-            path, _ = QFileDialog.getSaveFileName(
-                self,
-                "Save Alignment / Sequence",
-                "alignment.fasta",
-                "FASTA (*.fasta *.fa);;GenBank (*.gb);;Clustal (*.aln);;All Files (*)",
-            )
+    def import_sequences(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import Sequences into Current Window",
+            "",
+            "Sequence Files (*.fa *.fasta *.fas *.aln *.gb *.gbk *.embl *.dna *.fastq *.sto *.nex);;All Files (*)",
+        )
         if not path:
             return
         try:
-            write_sequence_file(path, self.controller.records)
-            self.current_file = path
+            recs = read_sequence_file(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Import Error", str(exc))
+            return
+        if recs:
+            self.controller.push_undo()
+            self.controller.records.extend(recs)
+            self._refresh_canvas()
+            self.statusBar().showMessage(f"Imported {len(recs)} sequence(s)")
+
+    def save_file(self) -> None:
+        if not self.current_file:
+            self.save_file_as()
+            return
+        try:
+            write_sequence_file(self.current_file, self.controller.records)
             self._update_title()
-            self.statusBar().showMessage(f"Saved to {os.path.basename(path)}")
+            self.statusBar().showMessage(f"Saved to {os.path.basename(self.current_file)}")
         except Exception as exc:
             QMessageBox.critical(self, "Save Error", str(exc))
 
+    def save_file_as(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Alignment / Sequence As",
+            self.current_file or "alignment.fasta",
+            "FASTA (*.fasta *.fa);;GenBank (*.gb);;Clustal (*.aln);;All Files (*)",
+        )
+        if not path:
+            return
+        self.current_file = path
+        self.save_file()
+
+    def export_alignment_svg(self) -> None:
+        if not self.controller.records:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Publication SVG", "alignment.svg", "SVG (*.svg)")
+        if not path:
+            return
+        try:
+            svg = render_alignment_svg(
+                self.controller.records,
+                seq_type=self.canvas.seq_type,
+                shade_mode=self.canvas.shade_mode,
+                threshold=self.canvas.consensus_threshold,
+            )
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(svg)
+            self.statusBar().showMessage(f"Exported SVG to {os.path.basename(path)}")
+        except Exception as exc:
+            QMessageBox.critical(self, "SVG Export Error", str(exc))
+
+    # --- Edit actions ---
     def undo(self) -> None:
         if self.controller.undo():
-            self.canvas._sync_scrollbars()
-            self.canvas.viewport().update()
+            self._refresh_canvas()
 
     def redo(self) -> None:
         if self.controller.redo():
-            self.canvas._sync_scrollbars()
-            self.canvas.viewport().update()
+            self._refresh_canvas()
 
     def cut_fragment(self) -> None:
         txt = self.controller.cut_fragment_text()
         if txt:
             QApplication.clipboard().setText(txt)
-            self.canvas._sync_scrollbars()
-            self.canvas.viewport().update()
+            self._refresh_canvas()
+
+    def copy_fragment(self) -> None:
+        txt = self.controller.extract_fragment_text()
+        if txt:
+            QApplication.clipboard().setText(txt)
+            self.statusBar().showMessage("Copied fragment to clipboard")
 
     def copy_selected(self) -> None:
         fasta = self.controller.copy_selected_fasta()
@@ -271,10 +506,178 @@ class QtMainWindow(QMainWindow):
                 self.statusBar().showMessage(f"Pasted {added} sequence(s)")
         else:
             self.controller.paste_fragment_text(raw, overwrite=(self.canvas.edit_mode == "overwrite"))
-        self.canvas._sync_scrollbars()
+        self._refresh_canvas()
+
+    def select_all_sequences(self) -> None:
+        self.controller.select_all_sequences()
         self.canvas.viewport().update()
 
+    def insert_gap_at_cursor(self) -> None:
+        if self.controller.insert_char("-", overwrite=False):
+            self._refresh_canvas()
 
+    def strip_all_gap_columns(self) -> None:
+        recs = self.controller.records
+        if not recs:
+            return
+        max_len = self.controller.max_cols
+        keep = [
+            c
+            for c in range(max_len)
+            if any((c < len(r.seq) and r.seq[c] not in ("-", ".", " ")) for r in recs)
+        ]
+        if len(keep) == max_len:
+            return
+        self.controller.push_undo()
+        for r in recs:
+            if not r.locked:
+                r.seq = [r.seq[c] if c < len(r.seq) else "-" for c in keep]
+        self._refresh_canvas()
+        self.statusBar().showMessage(f"Stripped {max_len - len(keep)} all-gap column(s)")
+
+    def pad_all_sequences(self) -> None:
+        recs = self.controller.records
+        if not recs:
+            return
+        max_len = self.controller.max_cols
+        self.controller.push_undo()
+        for r in recs:
+            if not r.locked and len(r.seq) < max_len:
+                r.seq.extend(["-"] * (max_len - len(r.seq)))
+        self._refresh_canvas()
+        self.statusBar().showMessage(f"Padded sequences to {max_len} columns")
+
+    def toggle_lock_selected(self) -> None:
+        n = self.controller.toggle_lock()
+        if n:
+            self.canvas.viewport().update()
+
+    def rename_selected_sequence(self) -> None:
+        rows = self._target_rows()
+        if not rows:
+            return
+        rec = self.controller.records[rows[0]]
+        name, ok = QInputDialog.getText(self, "Rename Sequence", "New sequence name:", text=rec.name)
+        if ok and name.strip():
+            self.controller.push_undo()
+            rec.name = name.strip()
+            self.canvas.viewport().update()
+
+    def delete_selected_sequences(self) -> None:
+        removed = self.controller.delete_selected_sequences()
+        if removed:
+            self._refresh_canvas()
+            self.statusBar().showMessage(f"Deleted {removed} sequence(s)")
+
+    # --- Sequence actions ---
+    def new_sequence(self) -> None:
+        name, ok = QInputDialog.getText(self, "New Sequence", "Sequence name:", text=f"Seq_{len(self.controller.records) + 1}")
+        if not ok or not name.strip():
+            return
+        seq_str, ok2 = QInputDialog.getText(self, "New Sequence", "Sequence residues:")
+        if not ok2:
+            return
+        self.controller.push_undo()
+        self.controller.records.append(SequenceRecord.from_str(name.strip(), seq_str.strip().upper()))
+        self._refresh_canvas()
+
+    def toggle_selected_topology(self) -> None:
+        rows = self._target_rows()
+        if not rows:
+            return
+        self.controller.push_undo()
+        for r in rows:
+            if not self.controller.records[r].locked:
+                self.controller.records[r].toggle_topology()
+        self.canvas.viewport().update()
+
+    def set_selected_as_reference(self) -> None:
+        rows = self._target_rows()
+        if rows:
+            self.controller.reference_row = rows[0]
+            self.canvas.viewport().update()
+
+    def clear_reference_row(self) -> None:
+        self.controller.reference_row = None
+        self.canvas.viewport().update()
+
+    def transform_selected(self, op: str) -> None:
+        rows = self._target_rows()
+        if not rows:
+            return
+        self.controller.push_undo()
+        for r in rows:
+            rec = self.controller.records[r]
+            if rec.locked:
+                continue
+            if op == "revcomp":
+                rec.reverse_complement()
+            elif op == "complement":
+                rec.complement()
+            elif op == "reverse":
+                rec.reverse()
+        self._refresh_canvas()
+
+    def reverse_complement_all(self) -> None:
+        if not self.controller.records:
+            return
+        self.controller.push_undo()
+        for rec in self.controller.records:
+            if not rec.locked:
+                rec.reverse_complement()
+        self._refresh_canvas()
+
+    def dna_rna_convert(self, to_rna: bool) -> None:
+        rows = self._target_rows() or list(range(len(self.controller.records)))
+        if not rows:
+            return
+        self.controller.push_undo()
+        src_ch, dst_ch = ("T", "U") if to_rna else ("U", "T")
+        for r in rows:
+            rec = self.controller.records[r]
+            if not rec.locked:
+                rec.seq = [dst_ch if c.upper() == src_ch else c for c in rec.seq]
+        self.canvas.viewport().update()
+
+    def toggle_selected_translation(self) -> None:
+        rows = self._target_rows()
+        if not rows:
+            return
+        self.controller.push_undo()
+        for r in rows:
+            rec = self.controller.records[r]
+            if not rec.locked:
+                rec.toggle_translation(self.controller.cursor_col)
+        self._refresh_canvas()
+
+    def translate_alignment(self, frame: int) -> None:
+        if not self.controller.records:
+            return
+        self.controller.push_undo()
+        for rec in self.controller.records:
+            if not rec.locked:
+                rec.translate(frame=frame)
+        self.type_combo.setCurrentText("AA")
+        self._refresh_canvas()
+
+    def sort_by_name(self) -> None:
+        if not self.controller.records:
+            return
+        self.controller.push_undo()
+        self.controller.records.sort(key=lambda r: r.name.lower())
+        self.canvas.viewport().update()
+
+    def sort_by_cursor_col(self) -> None:
+        if not self.controller.records:
+            return
+        col = self.controller.cursor_col
+        self.controller.push_undo()
+        self.controller.records.sort(
+            key=lambda r: (r.seq[col].upper() if col < len(r.seq) else "~", r.name.lower())
+        )
+        self.canvas.viewport().update()
+
+    # --- Secondary windows & tools ---
     def open_sequence_editor(self) -> None:
         if not self.controller.records:
             return
@@ -284,8 +687,7 @@ class QtMainWindow(QMainWindow):
         def _apply(updated_rec: SequenceRecord) -> None:
             self.controller.push_undo()
             self.controller.records[idx] = updated_rec
-            self.canvas._sync_scrollbars()
-            self.canvas.viewport().update()
+            self._refresh_canvas()
 
         win = QtSequenceEditorWindow(
             self.controller.records[idx],
@@ -294,7 +696,6 @@ class QtMainWindow(QMainWindow):
             parent=self,
         )
         win.show()
-        self._child_windows = getattr(self, "_child_windows", [])
         self._child_windows.append(win)
 
     def open_plasmid_map(self) -> None:
@@ -305,7 +706,6 @@ class QtMainWindow(QMainWindow):
 
         win = QtPlasmidMapWindow(self.controller.records[idx], parent=self)
         win.show()
-        self._child_windows = getattr(self, "_child_windows", [])
         self._child_windows.append(win)
 
     def open_trace_file(self, path: str | None = None) -> None:
@@ -320,18 +720,49 @@ class QtMainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Chromatogram Error", str(exc))
             return
+        self._open_chrom_window(chrom)
+
+    def open_demo_trace(self) -> None:
+        self._open_chrom_window(build_demo_chromatogram())
+
+    def _open_chrom_window(self, chrom) -> None:
         from .trace_window import QtChromatogramWindow
 
         def _append(rec: SequenceRecord) -> None:
             self.controller.push_undo()
             self.controller.records.append(rec)
-            self.canvas._sync_scrollbars()
-            self.canvas.viewport().update()
+            self._refresh_canvas()
 
         win = QtChromatogramWindow(chrom, on_send_to_alignment=_append, parent=self)
         win.show()
-        self._child_windows = getattr(self, "_child_windows", [])
         self._child_windows.append(win)
+
+    def open_entropy_plot(self) -> None:
+        if not self.controller.records:
+            return
+        dlg = QtEntropyPlotDialog(self.controller.records, parent=self)
+        dlg.show()
+        self._child_windows.append(dlg)
+
+    def run_local_aligner(self, tool_name: str) -> None:
+        if len(self.controller.records) < 2:
+            QMessageBox.information(self, "Aligner", "Need at least 2 sequences to align.")
+            return
+        cfg_path = self.preferences.get_tool_path(tool_name)
+        self.statusBar().showMessage(f"Running {tool_name}...")
+        worker = _AlignerWorker(tool_name, self.controller.records, configured_path=cfg_path, parent=self)
+        self._aligner_worker = worker
+
+        def _done() -> None:
+            if worker.aligned_records:
+                self.controller.push_undo()
+                self.controller.records[:] = worker.aligned_records
+                self._refresh_canvas()
+                self.statusBar().showMessage(f"{tool_name} alignment complete.")
+
+        worker.finished_ok.connect(_done)
+        worker.failed.connect(lambda msg: QMessageBox.critical(self, f"{tool_name} Error", msg))
+        worker.start()
 
     def open_preferences(self) -> None:
         from .preferences_dialog import QtPreferencesDialog
@@ -339,6 +770,8 @@ class QtMainWindow(QMainWindow):
         def _apply(prefs: UserPreferences) -> None:
             self.preferences = prefs
             self.canvas.set_preferences(prefs)
+            self.shade_combo.setCurrentText(prefs.default_shade_mode)
+            self.thresh_spin.setValue(prefs.consensus_threshold)
             self.statusBar().showMessage(f"Preferences applied (Theme: {prefs.ui_theme})")
 
         dlg = QtPreferencesDialog(self.preferences, on_apply=_apply, parent=self)
@@ -350,7 +783,6 @@ class QtMainWindow(QMainWindow):
         def _open_new(recs: list[SequenceRecord], title: str) -> None:
             win = QtMainWindow(records=recs, current_file=title, preferences=self.preferences)
             win.show()
-            self._child_windows = getattr(self, "_child_windows", [])
             self._child_windows.append(win)
 
         dlg = QtContigAssemblyDialog(
@@ -359,7 +791,6 @@ class QtMainWindow(QMainWindow):
             parent=self,
         )
         dlg.show()
-        self._child_windows = getattr(self, "_child_windows", [])
         self._child_windows.append(dlg)
 
     def run_tool_dialog(self, tool_id: str, title: str) -> None:
@@ -392,14 +823,12 @@ class QtMainWindow(QMainWindow):
         def _open_new(recs: list[SequenceRecord], win_title: str) -> None:
             win = QtMainWindow(records=recs, current_file=win_title, preferences=self.preferences)
             win.show()
-            self._child_windows = getattr(self, "_child_windows", [])
             self._child_windows.append(win)
 
         def _append(recs: list[SequenceRecord]) -> None:
             self.controller.push_undo()
             self.controller.records.extend(r.clone() for r in recs)
-            self.canvas._sync_scrollbars()
-            self.canvas.viewport().update()
+            self._refresh_canvas()
 
         runner = QtToolJobRunnerDialog(
             plugin=plugin,
@@ -411,8 +840,8 @@ class QtMainWindow(QMainWindow):
             parent=self,
         )
         runner.show()
-        self._child_windows = getattr(self, "_child_windows", [])
         self._child_windows.append(runner)
+
 
 def launch_qt_app(files: list[str] | None = None) -> int:
     """Create the QApplication with HiDPI PassThrough rounding and open QtMainWindow(s)."""

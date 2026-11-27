@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QKeyEvent, QMouseEvent, QPainter, QPen
-from PySide6.QtWidgets import QAbstractScrollArea
+from PySide6.QtCore import QPoint, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetricsF,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPen,
+)
+from PySide6.QtWidgets import QAbstractScrollArea, QToolTip
 
 from ..config.preferences import UserPreferences
 from ..controllers import AlignmentController
@@ -12,9 +20,10 @@ from ..models.analysis import compute_consensus
 
 
 class QtAlignmentCanvas(QAbstractScrollArea):
-    """HiDPI-native sequence alignment grid with name pane, consensus header, and keyboard/mouse editing."""
+    """HiDPI-native sequence alignment grid with shading modes, drag-selection, splitter, and tooltips."""
 
     status_changed = Signal(str)
+    context_menu_requested = Signal(object, int)
 
     def __init__(
         self,
@@ -27,6 +36,7 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         self.preferences = preferences
         self.seq_type: str = "DNA"
         self.shade_mode: str = preferences.default_shade_mode
+        self.consensus_threshold: float = preferences.consensus_threshold
         self.edit_mode: str = "insert"  # "insert" | "overwrite"
         self.tool_mode: str = "edit"  # "edit" | "slide"
 
@@ -36,8 +46,13 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         self.cell_w: int = max(12, preferences.default_cell_w)
         self.cell_h: int = max(18, preferences.default_cell_h)
 
+        self._resizing_splitter: bool = False
+        self._dragging_block: bool = False
+        self._dragging_name_row: int | None = None
+
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.viewport().setAutoFillBackground(False)
+        self.viewport().setMouseTracking(True)
         self._sync_scrollbars()
 
     def set_preferences(self, prefs: UserPreferences) -> None:
@@ -45,6 +60,8 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         self.font_size = prefs.font_size
         self.cell_w = max(12, prefs.default_cell_w)
         self.cell_h = max(18, prefs.default_cell_h)
+        self.shade_mode = prefs.default_shade_mode
+        self.consensus_threshold = prefs.consensus_threshold
         self._sync_scrollbars()
         self.viewport().update()
 
@@ -87,166 +104,337 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         super().resizeEvent(event)
         self._sync_scrollbars()
 
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self.viewport())
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-
-        vw = self.viewport().width()
-        vh = self.viewport().height()
-        ui_theme = self.preferences.resolved_ui_theme()
-        nuc_palette = self.preferences.resolved_nuc_colors()
-        aa_palette = self.preferences.resolved_aa_colors()
-        base_palette = nuc_palette if self.seq_type == "DNA" else aa_palette
-
-        painter.fillRect(0, 0, vw, vh, QColor(ui_theme["canvas_bg"]))
-
+    def _pos_to_row_col(self, x: float, y: float) -> tuple[int | None, int | None]:
+        if y < self.header_h or not self.controller.records:
+            return (None, None)
         seq_font = QFont(self.preferences.font_family, self.font_size, QFont.Weight.Bold)
-        ui_font = QFont()
-        ui_font.setPointSize(max(8, min(18, int(round(self.font_size * 0.9)))))
-        ui_fm = QFontMetricsF(ui_font)
-
         eff_w = self._effective_cell_w(seq_font)
         eff_h = self._effective_cell_h(seq_font)
+        row = self.verticalScrollBar().value() + int((y - self.header_h) // eff_h)
+        if not (0 <= row < len(self.controller.records)):
+            return (None, None)
+        if x < self.name_col_w:
+            return (row, None)
+        col = self.horizontalScrollBar().value() + int((x - self.name_col_w) // eff_w)
+        return (row, max(0, col))
 
-        scroll_x = self.horizontalScrollBar().value()
-        scroll_y = self.verticalScrollBar().value()
-        records = self.controller.records
-        total_rows = len(records)
-        total_cols = self.controller.max_cols
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self.viewport())
+        try:
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
-        vis_cols = int((vw - self.name_col_w) // eff_w) + 2
-        vis_rows = int((vh - self.header_h) // eff_h) + 2
-        end_row = min(total_rows, scroll_y + vis_rows)
-        end_col = min(total_cols, scroll_x + vis_cols)
+            vw = self.viewport().width()
+            vh = self.viewport().height()
+            ui_theme = self.preferences.resolved_ui_theme()
+            nuc_palette = self.preferences.resolved_nuc_colors()
+            aa_palette = self.preferences.resolved_aa_colors()
 
-        consensus, _freqs = compute_consensus(records)
-        blk = self.controller.normalized_block_selection()
-        grid_pen = QPen(QColor(ui_theme["grid_outline"]))
+            painter.fillRect(0, 0, vw, vh, QColor(ui_theme["canvas_bg"]))
 
-        # Pre-cache QColor & QPen objects outside the cell loop
-        default_cell = (QColor("#ffffff"), QPen(QColor("#212121")))
-        nuc_cache = {k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in nuc_palette.items()}
-        aa_cache = {k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in aa_palette.items()}
-        base_cache = nuc_cache if self.seq_type == "DNA" else aa_cache
-        sel_bg = QColor("#bbdefb")
-        cursor_pen = QPen(QColor("#1565c0"), 2)
+            seq_font = QFont(self.preferences.font_family, self.font_size, QFont.Weight.Bold)
+            ui_font = QFont()
+            ui_font.setPointSize(max(8, min(18, int(round(self.font_size * 0.9)))))
+            ui_fm = QFontMetricsF(ui_font)
 
-        # Sequence grid cells
-        painter.setFont(seq_font)
-        for r_idx in range(scroll_y, end_row):
-            rec = records[r_idx]
-            y0 = self.header_h + (r_idx - scroll_y) * eff_h
-            row_cache = aa_cache if rec.is_toggled_protein else base_cache
+            eff_w = self._effective_cell_w(seq_font)
+            eff_h = self._effective_cell_h(seq_font)
+
+            scroll_x = self.horizontalScrollBar().value()
+            scroll_y = self.verticalScrollBar().value()
+            records = self.controller.records
+            total_rows = len(records)
+            total_cols = self.controller.max_cols
+
+            vis_cols = int((vw - self.name_col_w) // eff_w) + 2
+            vis_rows = int((vh - self.header_h) // eff_h) + 2
+            end_row = min(total_rows, scroll_y + vis_rows)
+            end_col = min(total_cols, scroll_x + vis_cols)
+
+            consensus, freqs = compute_consensus(records)
+            ref_idx = (
+                self.controller.reference_row
+                if (self.controller.reference_row is not None and 0 <= self.controller.reference_row < total_rows)
+                else None
+            )
+            ref_rec = records[ref_idx] if ref_idx is not None else None
+            blk = self.controller.normalized_block_selection()
+            grid_pen = QPen(QColor(ui_theme["grid_outline"]))
+
+            # Pre-cache QColor & QPen objects outside the cell loop
+            white_col = QColor("#ffffff")
+            dark_pen = QPen(QColor("#212121"))
+            default_cell = (white_col, dark_pen)
+            nuc_cache = {k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in nuc_palette.items()}
+            aa_cache = {k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in aa_palette.items()}
+            base_cache = nuc_cache if self.seq_type == "DNA" else aa_cache
+            sel_bg = QColor("#bbdefb")
+            id_match_bg = QColor("#37474f")
+            id_match_pen = QPen(QColor("#ffffff"))
+            dots_pen = QPen(QColor("#607d8b"))
+            cursor_pen = QPen(QColor("#1565c0"), 2)
+            shade_mode = self.shade_mode
+            thresh = self.consensus_threshold
+
+            # Sequence grid cells
+            painter.setFont(seq_font)
+            for r_idx in range(scroll_y, end_row):
+                rec = records[r_idx]
+                y0 = self.header_h + (r_idx - scroll_y) * eff_h
+                row_cache = aa_cache if rec.is_toggled_protein else base_cache
+                for c_idx in range(scroll_x, end_col):
+                    x0 = self.name_col_w + (c_idx - scroll_x) * eff_w
+                    ch = rec.seq[c_idx] if c_idx < len(rec.seq) else " "
+                    ch_up = ch.upper()
+                    in_blk = (
+                        blk is not None
+                        and blk[0] <= r_idx <= blk[1]
+                        and blk[2] <= c_idx <= blk[3]
+                    )
+
+                    # Determine reference/consensus match for Identity & Dots modes
+                    ref_ch = ""
+                    if ref_rec is not None:
+                        ref_ch = ref_rec.seq[c_idx].upper() if c_idx < len(ref_rec.seq) else ""
+                        is_match = bool(ch_up and ch_up != "-" and ch_up == ref_ch and r_idx != ref_idx)
+                    else:
+                        cons_ch = consensus[c_idx].upper() if c_idx < len(consensus) else ""
+                        col_freq = freqs[c_idx] if c_idx < len(freqs) else 0.0
+                        is_match = bool(ch_up and ch_up != "-" and ch_up == cons_ch and col_freq >= thresh)
+
+                    disp_ch = ch
+                    if shade_mode == "Identity":
+                        if is_match:
+                            bg_col, fg_pen = id_match_bg, id_match_pen
+                        else:
+                            bg_col, fg_pen = white_col, dark_pen
+                    elif shade_mode == "Dots":
+                        if is_match:
+                            disp_ch = "."
+                            bg_col, fg_pen = white_col, dots_pen
+                        else:
+                            bg_col, fg_pen = row_cache.get(ch_up, default_cell)
+                    else:
+                        bg_col, fg_pen = row_cache.get(ch_up, default_cell)
+
+                    cell_rect = QRectF(x0, y0, eff_w, eff_h)
+                    painter.fillRect(cell_rect, sel_bg if in_blk else bg_col)
+                    if disp_ch and disp_ch != " ":
+                        painter.setPen(fg_pen)
+                        painter.drawText(cell_rect, Qt.AlignmentFlag.AlignCenter, disp_ch)
+
+                    if r_idx == self.controller.cursor_row and c_idx == self.controller.cursor_col:
+                        painter.setPen(cursor_pen)
+                        painter.drawRect(cell_rect.adjusted(1, 1, -1, -1))
+
+            # Top ruler & consensus/reference header
+            painter.fillRect(self.name_col_w, 0, vw - self.name_col_w, self.header_h, QColor("#eceff1"))
+            hdr_pen = QPen(QColor("#37474f"))
+            cons_pen = QPen(QColor("#1a237e"))
             for c_idx in range(scroll_x, end_col):
                 x0 = self.name_col_w + (c_idx - scroll_x) * eff_w
-                ch = rec.seq[c_idx] if c_idx < len(rec.seq) else " "
-                bg_col, fg_pen = row_cache.get(ch.upper(), default_cell)
-                in_blk = (
-                    blk is not None
-                    and blk[0] <= r_idx <= blk[1]
-                    and blk[2] <= c_idx <= blk[3]
+                pos_1 = c_idx + 1
+                if pos_1 == 1 or pos_1 % 10 == 0:
+                    painter.setFont(ui_font)
+                    painter.setPen(hdr_pen)
+                    painter.drawText(QRectF(x0, 2, eff_w * 4, 18), Qt.AlignmentFlag.AlignLeft, str(pos_1))
+                hdr_ch = (
+                    (ref_rec.seq[c_idx] if c_idx < len(ref_rec.seq) else " ")
+                    if ref_rec is not None
+                    else (consensus[c_idx] if c_idx < len(consensus) else "")
                 )
-                cell_rect = QRectF(x0, y0, eff_w, eff_h)
-                painter.fillRect(cell_rect, sel_bg if in_blk else bg_col)
-                if ch and ch != " ":
-                    painter.setPen(fg_pen)
-                    painter.drawText(cell_rect, Qt.AlignmentFlag.AlignCenter, ch)
+                if hdr_ch:
+                    painter.setFont(seq_font)
+                    painter.setPen(cons_pen)
+                    painter.drawText(
+                        QRectF(x0, 22, eff_w, self.header_h - 22),
+                        Qt.AlignmentFlag.AlignCenter,
+                        hdr_ch,
+                    )
 
-                if r_idx == self.controller.cursor_row and c_idx == self.controller.cursor_col:
-                    painter.setPen(cursor_pen)
-                    painter.drawRect(cell_rect.adjusted(1, 1, -1, -1))
+            # Left sequence name pane (with pixel-accurate Qt eliding)
+            painter.setFont(ui_font)
+            name_active_col = QColor(ui_theme["name_active_bg"])
+            name_bg_col = QColor(ui_theme["name_bg"])
+            locked_pen = QPen(QColor("#b71c1c"))
+            for r_idx in range(scroll_y, end_row):
+                rec = records[r_idx]
+                y0 = self.header_h + (r_idx - scroll_y) * eff_h
+                is_sel = r_idx in self.controller.selected_rows
+                name_rect = QRectF(0, y0, self.name_col_w, eff_h)
+                painter.fillRect(name_rect, name_active_col if is_sel else name_bg_col)
+                painter.setPen(grid_pen)
+                painter.drawRect(name_rect)
 
-        # Top ruler & consensus header
-        painter.fillRect(self.name_col_w, 0, vw - self.name_col_w, self.header_h, QColor("#eceff1"))
-        painter.setFont(ui_font)
-        painter.setPen(QColor("#37474f"))
-        for c_idx in range(scroll_x, end_col):
-            x0 = self.name_col_w + (c_idx - scroll_x) * eff_w
-            pos_1 = c_idx + 1
-            if pos_1 == 1 or pos_1 % 10 == 0:
-                painter.drawText(QRectF(x0, 2, eff_w * 4, 18), Qt.AlignmentFlag.AlignLeft, str(pos_1))
-            if c_idx < len(consensus):
-                painter.setFont(seq_font)
-                painter.setPen(QColor("#1a237e"))
+                prefix = "[L] " if rec.locked else ""
+                ref_tag = "* " if ref_idx == r_idx else ""
+                ann_tag = f" [{len(rec.annotations)}]" if rec.annotations else ""
+                full_label = f"{ref_tag}{prefix}{rec.name}{ann_tag}"
+                elided = ui_fm.elidedText(full_label, Qt.TextElideMode.ElideRight, max(16.0, self.name_col_w - 14.0))
+                painter.setPen(locked_pen if rec.locked else dark_pen)
                 painter.drawText(
-                    QRectF(x0, 22, eff_w, self.header_h - 22),
-                    Qt.AlignmentFlag.AlignCenter,
-                    consensus[c_idx],
+                    name_rect.adjusted(8, 0, -6, 0),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    elided,
                 )
-                painter.setFont(ui_font)
-                painter.setPen(QColor("#37474f"))
 
-        # Left sequence name pane (with pixel-accurate Qt eliding)
-        painter.setFont(ui_font)
-        for r_idx in range(scroll_y, end_row):
-            rec = records[r_idx]
-            y0 = self.header_h + (r_idx - scroll_y) * eff_h
-            is_sel = r_idx in self.controller.selected_rows
-            bg_hex = ui_theme["name_active_bg"] if is_sel else ui_theme["name_bg"]
-            name_rect = QRectF(0, y0, self.name_col_w, eff_h)
-            painter.fillRect(name_rect, QColor(bg_hex))
-            painter.setPen(grid_pen)
-            painter.drawRect(name_rect)
+            # Top-left corner header
+            corner_rect = QRectF(0, 0, self.name_col_w, self.header_h)
+            painter.fillRect(corner_rect, QColor("#cfd8dc"))
+            painter.setPen(QColor("#90a4ae"))
+            painter.drawRect(corner_rect)
+            painter.setPen(dark_pen)
+            painter.drawText(QRectF(8, 4, self.name_col_w - 12, 18), Qt.AlignmentFlag.AlignLeft, f"Sequences: {total_rows}")
+            painter.setPen(cons_pen)
+            cons_label = f"Ref: {ref_rec.name}" if ref_rec is not None else "Consensus"
+            elided_cons = ui_fm.elidedText(cons_label, Qt.TextElideMode.ElideRight, max(16.0, self.name_col_w - 14.0))
+            painter.drawText(QRectF(8, 24, self.name_col_w - 12, 18), Qt.AlignmentFlag.AlignLeft, elided_cons)
 
-            prefix = "[L] " if rec.locked else ""
-            ann_tag = f" [{len(rec.annotations)}]" if rec.annotations else ""
-            full_label = f"{prefix}{rec.name}{ann_tag}"
-            elided = ui_fm.elidedText(full_label, Qt.TextElideMode.ElideRight, max(16.0, self.name_col_w - 14.0))
-            painter.setPen(QColor("#b71c1c" if rec.locked else "#212121"))
-            painter.drawText(name_rect.adjusted(8, 0, -6, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
-
-        # Top-left corner header
-        corner_rect = QRectF(0, 0, self.name_col_w, self.header_h)
-        painter.fillRect(corner_rect, QColor("#cfd8dc"))
-        painter.setPen(QColor("#90a4ae"))
-        painter.drawRect(corner_rect)
-        painter.setPen(QColor("#212121"))
-        painter.drawText(QRectF(8, 4, self.name_col_w - 12, 18), Qt.AlignmentFlag.AlignLeft, f"Sequences: {total_rows}")
-        painter.setPen(QColor("#1a237e"))
-        painter.drawText(QRectF(8, 24, self.name_col_w - 12, 18), Qt.AlignmentFlag.AlignLeft, "Consensus")
-
-        # Vertical divider
-        painter.setPen(QPen(QColor("#90a4ae"), 2))
-        painter.drawLine(self.name_col_w, 0, self.name_col_w, vh)
-        painter.end()
+            # Vertical divider
+            splitter_col = QColor("#1565c0") if self._resizing_splitter else QColor("#90a4ae")
+            painter.setPen(QPen(splitter_col, 3 if self._resizing_splitter else 2))
+            painter.drawLine(self.name_col_w, 0, self.name_col_w, vh)
+        finally:
+            painter.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
-        seq_font = QFont(self.preferences.font_family, self.font_size, QFont.Weight.Bold)
-        eff_w = self._effective_cell_w(seq_font)
-        eff_h = self._effective_cell_h(seq_font)
-
-        if pos.y() < self.header_h or not self.controller.records:
-            return
-        row = self.verticalScrollBar().value() + int((pos.y() - self.header_h) // eff_h)
-        if not (0 <= row < len(self.controller.records)):
+        if abs(pos.x() - self.name_col_w) <= 5.0 and event.button() == Qt.MouseButton.LeftButton:
+            self._resizing_splitter = True
+            self.viewport().setCursor(Qt.CursorShape.SplitHCursor)
             return
 
+        row, col = self._pos_to_row_col(pos.x(), pos.y())
+        if row is None:
+            return
+
+        if event.button() == Qt.MouseButton.RightButton:
+            self.controller.cursor_row = row
+            if row not in self.controller.selected_rows:
+                self.controller.selected_rows = {row}
+            self.viewport().update()
+            gpos = event.globalPosition().toPoint()
+            self.context_menu_requested.emit(gpos, row)
+            return
+
+        mods = event.modifiers()
         self.controller.cursor_row = row
-        self.controller.selected_rows = {row}
-        if pos.x() >= self.name_col_w:
-            col = self.horizontalScrollBar().value() + int((pos.x() - self.name_col_w) // eff_w)
-            self.controller.cursor_col = max(0, col)
-            self.controller.block_selection = None
-            self.status_changed.emit(
-                f"Row {row + 1} ({self.controller.records[row].name}), Col {self.controller.cursor_col + 1}"
-            )
-        else:
+        if col is None:
+            if mods & Qt.KeyboardModifier.ControlModifier:
+                if row in self.controller.selected_rows:
+                    self.controller.selected_rows.discard(row)
+                else:
+                    self.controller.selected_rows.add(row)
+            elif mods & Qt.KeyboardModifier.ShiftModifier and self.controller.selected_rows:
+                anchor = min(self.controller.selected_rows)
+                lo, hi = min(anchor, row), max(anchor, row)
+                self.controller.selected_rows = set(range(lo, hi + 1))
+            else:
+                self.controller.selected_rows = {row}
+                self._dragging_name_row = row
             self.status_changed.emit(f"Selected: {self.controller.records[row].name}")
+        else:
+            self.controller.selected_rows = {row}
+            self.controller.cursor_col = col
+            self.controller.block_drag_anchor = (row, col)
+            self.controller.block_selection = None
+            self._dragging_block = True
+            self.status_changed.emit(
+                f"Row {row + 1} ({self.controller.records[row].name}), Col {col + 1}"
+            )
         self.viewport().update()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        pos = event.position()
+        if self._resizing_splitter:
+            self.name_col_w = max(90, min(450, int(pos.x())))
+            self._sync_scrollbars()
+            self.viewport().update()
+            return
+
+        if self._dragging_block and self.controller.block_drag_anchor is not None:
+            row, col = self._pos_to_row_col(pos.x(), pos.y())
+            if row is not None and col is not None:
+                ar, ac = self.controller.block_drag_anchor
+                self.controller.cursor_row = row
+                self.controller.cursor_col = col
+                self.controller.block_selection = (
+                    min(ar, row),
+                    max(ar, row),
+                    min(ac, col),
+                    max(ac, col),
+                )
+                self.viewport().update()
+            return
+
+        if abs(pos.x() - self.name_col_w) <= 5.0:
+            self.viewport().setCursor(Qt.CursorShape.SplitHCursor)
+        else:
+            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+
+        # Hover tooltip
+        row, col = self._pos_to_row_col(pos.x(), pos.y())
+        if row is not None and 0 <= row < len(self.controller.records):
+            rec = self.controller.records[row]
+            if col is None:
+                tip = (
+                    f"{rec.name} | {len(rec.ungapped_sequence_str)} bp ({rec.topology}) "
+                    f"| {len(rec.annotations)} feature(s)"
+                )
+            else:
+                ch = rec.seq[col] if col < len(rec.seq) else "-"
+                ungapped_pos = sum(1 for c in rec.seq[: col + 1] if c != "-")
+                tip = f"{rec.name} | Col {col + 1} (ungapped {ungapped_pos}): {ch}"
+            QToolTip.showText(event.globalPosition().toPoint(), tip, self.viewport())
+        else:
+            QToolTip.hideText()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._resizing_splitter:
+            self._resizing_splitter = False
+            self.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+            self.viewport().update()
+            return
+        if self._dragging_name_row is not None:
+            pos = event.position()
+            dst_row, _ = self._pos_to_row_col(pos.x(), pos.y())
+            src_row = self._dragging_name_row
+            self._dragging_name_row = None
+            if dst_row is not None and dst_row != src_row:
+                if self.controller.reorder_sequence(src_row, dst_row):
+                    self.status_changed.emit(f"Moved sequence to row {dst_row + 1}")
+                    self.viewport().update()
+            return
+        self._dragging_block = False
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
+        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         if key == Qt.Key.Key_Left:
-            self.controller.cursor_col = max(0, self.controller.cursor_col - 1)
+            if shift:
+                self.controller.extend_block_selection(0, -1)
+            else:
+                self.controller.block_selection = None
+                self.controller.cursor_col = max(0, self.controller.cursor_col - 1)
         elif key == Qt.Key.Key_Right:
-            self.controller.cursor_col = min(self.controller.max_cols, self.controller.cursor_col + 1)
+            if shift:
+                self.controller.extend_block_selection(0, 1)
+            else:
+                self.controller.block_selection = None
+                self.controller.cursor_col = min(self.controller.max_cols, self.controller.cursor_col + 1)
         elif key == Qt.Key.Key_Up:
-            self.controller.cursor_row = max(0, self.controller.cursor_row - 1)
-            self.controller.selected_rows = {self.controller.cursor_row}
+            if shift:
+                self.controller.extend_block_selection(-1, 0)
+            else:
+                self.controller.block_selection = None
+                self.controller.cursor_row = max(0, self.controller.cursor_row - 1)
+                self.controller.selected_rows = {self.controller.cursor_row}
         elif key == Qt.Key.Key_Down:
-            self.controller.cursor_row = min(max(0, len(self.controller.records) - 1), self.controller.cursor_row + 1)
-            self.controller.selected_rows = {self.controller.cursor_row}
+            if shift:
+                self.controller.extend_block_selection(1, 0)
+            else:
+                self.controller.block_selection = None
+                self.controller.cursor_row = min(max(0, len(self.controller.records) - 1), self.controller.cursor_row + 1)
+                self.controller.selected_rows = {self.controller.cursor_row}
         elif key == Qt.Key.Key_Backspace:
             self.controller.delete_char(backspace=True)
         elif key == Qt.Key.Key_Delete:
