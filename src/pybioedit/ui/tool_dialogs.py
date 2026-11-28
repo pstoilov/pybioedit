@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import queue
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -820,12 +821,15 @@ class ToolJobRunnerDialog(tk.Toplevel):
             side=tk.RIGHT
         )
 
+        self._ui_queue: queue.SimpleQueue[tuple[str, object]] = queue.SimpleQueue()
+        self._closed: bool = False
         self._start_worker()
 
     def _start_worker(self) -> None:
+        ui_q = self._ui_queue
+
         def progress_cb(msg: str) -> None:
-            if self.winfo_exists():
-                self.after(0, lambda m=msg: self.status_var.set(m) if self.winfo_exists() else None)
+            ui_q.put(("progress", msg))
 
         def worker() -> None:
             try:
@@ -835,18 +839,53 @@ class ToolJobRunnerDialog(tk.Toplevel):
                     cancel_event=self._cancel_event,
                     progress_cb=progress_cb,
                 )
-                if self.winfo_exists():
-                    self.after(0, lambda r=res: self._on_finished(r))
+                ui_q.put(("finished", res))
             except ToolCancelledError as exc:
-                msg = str(exc)
-                if self.winfo_exists():
-                    self.after(0, lambda m=msg: self._on_error(m, cancelled=True))
+                ui_q.put(("cancelled", str(exc)))
             except Exception as exc:
-                msg = str(exc) or exc.__class__.__name__
-                if self.winfo_exists():
-                    self.after(0, lambda m=msg: self._on_error(m, cancelled=False))
+                ui_q.put(("error", str(exc) or exc.__class__.__name__))
 
         threading.Thread(target=worker, daemon=True).start()
+        self.after(30, self._poll_ui_queue)
+
+    def _poll_ui_queue(self) -> None:
+        if self._closed:
+            return
+        try:
+            if not self.winfo_exists():
+                self._closed = True
+                return
+        except tk.TclError:
+            self._closed = True
+            return
+
+        done = False
+        while True:
+            try:
+                kind, payload = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                self.status_var.set(str(payload))
+            elif kind == "finished":
+                done = True
+                self._on_finished(payload)  # type: ignore[arg-type]
+                break
+            elif kind == "cancelled":
+                done = True
+                self._on_error(str(payload), cancelled=True)
+                break
+            elif kind == "error":
+                done = True
+                self._on_error(str(payload), cancelled=False)
+                break
+
+        if not done and not self._closed:
+            try:
+                if self.winfo_exists():
+                    self.after(30, self._poll_ui_queue)
+            except tk.TclError:
+                self._closed = True
 
     def _on_cancel_job(self) -> None:
         self._cancel_event.set()
@@ -854,6 +893,7 @@ class ToolJobRunnerDialog(tk.Toplevel):
         self.status_var.set("Cancelling job...")
 
     def _on_close(self) -> None:
+        self._closed = True
         self._cancel_event.set()
         self.destroy()
 
