@@ -47,7 +47,7 @@ jobs:
         if: runner.os == 'Windows'
         run: pytest -v
 
-        - name: Build standalone executable (Linux)
+      - name: Build standalone executable (Linux)
         if: runner.os == 'Linux'
         run: python -m PyInstaller --onefile --windowed --noupx --name PyBioEdit --paths src --collect-data qtawesome src/pybioedit/__main__.py
 
