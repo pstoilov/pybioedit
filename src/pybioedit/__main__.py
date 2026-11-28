@@ -8,10 +8,10 @@ import sys
 
 
 def _launch_tk(files: list[str]) -> int:
-    from .io.registry import read_sequence_file
-    from .io.trace_io import load_chromatogram_file
-    from .ui.main_window import PyBioEditSession
-    from .ui.trace_window import ChromatogramWindow
+    from pybioedit.io.registry import read_sequence_file
+    from pybioedit.io.trace_io import load_chromatogram_file
+    from pybioedit.ui.main_window import PyBioEditSession
+    from pybioedit.ui.trace_window import ChromatogramWindow
 
     session = PyBioEditSession()
     opened_any_alignment = False
@@ -41,7 +41,7 @@ def _launch_tk(files: list[str]) -> int:
 
 def _launch_qt(files: list[str]) -> int:
     try:
-        from .ui_qt.main_window import launch_qt_app
+        from pybioedit.ui_qt.main_window import launch_qt_app
     except ImportError as exc:
         print(
             "PySide6 backend requires PySide6 (and optionally qtawesome). "
