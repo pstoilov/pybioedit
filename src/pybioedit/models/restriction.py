@@ -15,6 +15,7 @@ from .sequence import RestrictionSite, SequenceRecord
 
 OverhangType = Literal["5'", "3'", "blunt"]
 EnzymeCategory = Literal[
+    "all",
     "unique",
     "less_than_n",
     "large",
@@ -27,6 +28,7 @@ EnzymeCategory = Literal[
 ]
 
 ENZYME_CATEGORY_LABELS: dict[str, str] = {
+    "all": "All",
     "unique": "Unique (1 cut)",
     "less_than_n": "Cuts < N times",
     "large": "Large recognition sites (>6 non-N nt)",
@@ -634,6 +636,8 @@ def enzyme_matches_category(
     max_cuts: int = 3,
 ) -> bool:
     """Return True if `enz` (with `cut_count` cuts) belongs to `category`."""
+    if category == "all":
+        return True
     if category == "unique":
         return cut_count == 1
     if category == "less_than_n":

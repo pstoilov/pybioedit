@@ -39,6 +39,7 @@ from ..models.restriction import (
 from ..models.sequence import SequenceRecord
 
 _ORDERED_CATEGORIES: tuple[EnzymeCategory, ...] = (
+    "all",
     "unique",
     "less_than_n",
     "large",
@@ -113,11 +114,13 @@ class QtEnzymeSelectorWidget(QWidget):
         self.max_cuts_sb = QSpinBox(cat_box)
         self.max_cuts_sb.setRange(2, 50)
         self.max_cuts_sb.setValue(3)
+        self.max_cuts_sb.valueChanged.connect(self._refresh_available_table)
         cat_lay.addWidget(self.max_cuts_lbl)
         cat_lay.addWidget(self.max_cuts_sb)
 
         self.cutting_only_chk = QCheckBox("Cutting only", cat_box)
         self.cutting_only_chk.setChecked(True)
+        self.cutting_only_chk.toggled.connect(self._refresh_available_table)
         self.cutting_only_chk.setToolTip(
             "When adding size/Type IIS/degenerate categories, include only enzymes that cut this sequence."
         )
@@ -151,6 +154,7 @@ class QtEnzymeSelectorWidget(QWidget):
         self.avail_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.avail_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.avail_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.avail_table.setSortingEnabled(True)
         self.avail_table.itemDoubleClicked.connect(self._add_selected_available)
         left_lay.addWidget(self.avail_table, stretch=1)
 
@@ -171,11 +175,12 @@ class QtEnzymeSelectorWidget(QWidget):
         self.sel_lbl = QLabel("Selected Enzymes", right_w)
         right_lay.addWidget(self.sel_lbl)
 
-        self.sel_table = QTableWidget(0, 4, right_w)
-        self.sel_table.setHorizontalHeaderLabels(["Enzyme", "Site", "Cuts", "Placement"])
+        self.sel_table = QTableWidget(0, 3, right_w)
+        self.sel_table.setHorizontalHeaderLabels(["Enzyme", "Site", "Cuts"])
         self.sel_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.sel_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.sel_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.sel_table.setSortingEnabled(True)
         self.sel_table.itemDoubleClicked.connect(self._remove_selected_included)
         right_lay.addWidget(self.sel_table, stretch=1)
 
@@ -288,7 +293,9 @@ class QtEnzymeSelectorWidget(QWidget):
         is_lt = cat == "less_than_n"
         self.max_cuts_lbl.setVisible(is_lt)
         self.max_cuts_sb.setVisible(is_lt)
-        self.cutting_only_chk.setVisible(cat not in ("unique", "less_than_n", "non_cutters"))
+        self.cutting_only_chk.setVisible(cat not in ("all", "unique", "less_than_n", "non_cutters"))
+        if hasattr(self, "avail_table"):
+            self._refresh_available_table()
 
     def _on_add_category_clicked(self) -> None:
         cat = self.cat_cb.currentData()
@@ -316,29 +323,52 @@ class QtEnzymeSelectorWidget(QWidget):
         self._refresh_selected_table()
 
     def _refresh_available_table(self) -> None:
-        names = search_enzymes(self.search_ed.text(), self._scan.enzymes)
+        cat = self.cat_cb.currentData() or "all"
+        cat_names = set(
+            filter_enzymes_by_category(
+                self._scan,
+                cat,
+                max_cuts=int(self.max_cuts_sb.value()),
+                cutting_only_for_site_categories=(
+                    False if cat == "all" else bool(self.cutting_only_chk.isChecked())
+                ),
+            )
+        )
+        names = [
+            n for n in search_enzymes(self.search_ed.text(), self._scan.enzymes)
+            if n in cat_names
+        ]
+        was_sorting = self.avail_table.isSortingEnabled()
+        self.avail_table.setSortingEnabled(False)
         self.avail_table.setRowCount(len(names))
         for r, name in enumerate(names):
             enz = self._scan.enzymes[name]
             cnt = self._scan.cut_counts.get(name, 0)
-            vals = [
+            vals: list[object] = [
                 name,
                 enz.formatted_site,
-                str(enz.effective_site_len),
-                str(cnt),
+                int(enz.effective_site_len),
+                int(cnt),
                 enz.overhang,
                 self._enzyme_flags(enz),
             ]
             for c, val in enumerate(vals):
-                item = QTableWidgetItem(val)
+                item = QTableWidgetItem()
+                if isinstance(val, int):
+                    item.setData(Qt.ItemDataRole.EditRole, val)
+                else:
+                    item.setText(str(val))
                 if c == 0 and enz.isoschizomers:
                     item.setToolTip("Isoschizomers: " + ", ".join(enz.isoschizomers))
                 self.avail_table.setItem(r, c, item)
+        self.avail_table.setSortingEnabled(was_sorting)
         self.avail_table.resizeColumnsToContents()
         self.avail_lbl.setText(f"Available Enzymes ({len(names)})")
 
     def _refresh_selected_table(self) -> None:
-        names = sorted(self._selected, key=lambda s: (self._scan.cut_counts.get(s, 0) == 0, s.lower()))
+        names = sorted(self._selected, key=lambda s: s.lower())
+        was_sorting = self.sel_table.isSortingEnabled()
+        self.sel_table.setSortingEnabled(False)
         self.sel_table.setRowCount(len(names))
         n_cut = 0
         n_non = 0
@@ -347,13 +377,17 @@ class QtEnzymeSelectorWidget(QWidget):
             cnt = self._scan.cut_counts.get(name, 0)
             if cnt > 0:
                 n_cut += 1
-                place = "Map + Table"
             else:
                 n_non += 1
-                place = "Table only (0 cuts)"
-            vals = [name, enz.formatted_site, str(cnt), place]
+            vals: list[object] = [name, enz.formatted_site, int(cnt)]
             for c, val in enumerate(vals):
-                self.sel_table.setItem(r, c, QTableWidgetItem(val))
+                item = QTableWidgetItem()
+                if isinstance(val, int):
+                    item.setData(Qt.ItemDataRole.EditRole, val)
+                else:
+                    item.setText(str(val))
+                self.sel_table.setItem(r, c, item)
+        self.sel_table.setSortingEnabled(was_sorting)
         self.sel_table.resizeColumnsToContents()
         self.sel_lbl.setText(f"Selected ({n_cut} cutting, {n_non} non-cutting)")
 

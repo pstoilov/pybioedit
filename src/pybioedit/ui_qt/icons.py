@@ -54,8 +54,8 @@ def is_dark_ui_theme(theme_name: str | None = None) -> bool:
         if "dark" in theme_name.lower():
             return True
         theme = UI_THEMES.get(theme_name)
-        if theme and _hex_is_dark(theme.get("canvas_bg", "#ffffff")):
-            return True
+        if theme is not None:
+            return _hex_is_dark(theme.get("canvas_bg", "#ffffff"))
     try:
         from PySide6.QtGui import QPalette
         from PySide6.QtWidgets import QApplication

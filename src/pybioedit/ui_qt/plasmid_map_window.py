@@ -477,6 +477,8 @@ class QtPlasmidMapWindow(QMainWindow):
         self.selected_enzymes: set[str] = set(
             filter_enzymes_by_category(self._enzyme_scan, "unique")
         )
+        self.map_visible_enzymes: set[str] = set(self.selected_enzymes)
+        self._populating_enz_table: bool = False
 
         # Main vertical splitter: map canvas on top, feature/enzyme table panel below
         self.splitter = QSplitter(Qt.Orientation.Vertical, self)
@@ -512,12 +514,13 @@ class QtPlasmidMapWindow(QMainWindow):
         enz_lay = QVBoxLayout(enz_tab)
         enz_lay.setContentsMargins(4, 4, 4, 4)
 
-        self.enz_table = QTableWidget(0, 5, enz_tab)
+        self.enz_table = QTableWidget(0, 6, enz_tab)
         self.enz_table.setHorizontalHeaderLabels(
-            ["Enzyme", "Site", "Cuts", "Cut Position(s)", "Overhang"]
+            ["On Map", "Enzyme", "Site", "Cuts", "Cut Position(s)", "Overhang"]
         )
         self.enz_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.enz_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.enz_table.itemChanged.connect(self._on_enzyme_table_item_changed)
         enz_lay.addWidget(self.enz_table, stretch=1)
 
         self.non_cutters_lbl = QLabel("Non-Cutting Enzymes (0 cuts): None selected", enz_tab)
@@ -592,6 +595,8 @@ class QtPlasmidMapWindow(QMainWindow):
     def _selected_cutting_sites(self) -> list[RestrictionSite]:
         sites: list[RestrictionSite] = []
         for name in self.selected_enzymes:
+            if name not in self.map_visible_enzymes:
+                continue
             sites.extend(self._enzyme_scan.sites_by_enzyme.get(name, []))
         sites.sort(key=lambda st: (st.cut_top, st.enzyme))
         return sites
@@ -643,14 +648,31 @@ class QtPlasmidMapWindow(QMainWindow):
         )
         non_cutters = self._selected_non_cutters()
 
-        self.enz_table.setRowCount(len(cutting_names))
-        for r_i, name in enumerate(cutting_names):
-            enz = self._enzyme_scan.enzymes[name]
-            sites = self._enzyme_scan.sites_by_enzyme.get(name, [])
-            pos_str = ", ".join(str(st.cut_top) for st in sites)
-            for c_i, val in enumerate((name, enz.formatted_site, str(len(sites)), pos_str, enz.overhang)):
-                self.enz_table.setItem(r_i, c_i, QTableWidgetItem(val))
-        self.enz_table.resizeColumnsToContents()
+        self._populating_enz_table = True
+        try:
+            self.enz_table.setRowCount(len(cutting_names))
+            for r_i, name in enumerate(cutting_names):
+                enz = self._enzyme_scan.enzymes[name]
+                sites = self._enzyme_scan.sites_by_enzyme.get(name, [])
+                pos_str = ", ".join(str(st.cut_top) for st in sites)
+
+                chk_item = QTableWidgetItem("")
+                chk_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+                chk_item.setCheckState(
+                    Qt.CheckState.Checked
+                    if name in self.map_visible_enzymes
+                    else Qt.CheckState.Unchecked
+                )
+                self.enz_table.setItem(r_i, 0, chk_item)
+
+                for c_i, val in enumerate(
+                    (name, enz.formatted_site, str(len(sites)), pos_str, enz.overhang),
+                    start=1,
+                ):
+                    self.enz_table.setItem(r_i, c_i, QTableWidgetItem(val))
+            self.enz_table.resizeColumnsToContents()
+        finally:
+            self._populating_enz_table = False
 
         if non_cutters:
             self.non_cutters_lbl.setText(f"Non-Cutting Enzymes (0 cuts): {len(non_cutters)}")
@@ -664,6 +686,20 @@ class QtPlasmidMapWindow(QMainWindow):
         self.bottom_tabs.setTabText(
             1, f"Restriction Enzymes ({len(cutting_names)} cut / {len(non_cutters)} non-cut)"
         )
+
+    def _on_enzyme_table_item_changed(self, item: QTableWidgetItem) -> None:
+        if self._populating_enz_table or item.column() != 0:
+            return
+        name_item = self.enz_table.item(item.row(), 1)
+        if name_item is None:
+            return
+        enz_name = name_item.text()
+        if item.checkState() == Qt.CheckState.Checked:
+            self.map_visible_enzymes.add(enz_name)
+        else:
+            self.map_visible_enzymes.discard(enz_name)
+        self.canvas.sites = self._selected_cutting_sites()
+        self.canvas.update()
 
     def _on_feature_row_selected(self) -> None:
         rows = sorted({idx.row() for idx in self.feat_table.selectedIndexes()})
@@ -693,9 +729,12 @@ class QtPlasmidMapWindow(QMainWindow):
             parent=self,
         )
         if dlg.exec() == QDialog.DialogCode.Accepted:
+            prev_selected = set(self.selected_enzymes)
             self._deduplicate_isoschizomers = dlg.deduplicate_isoschizomers
             self._enzyme_scan = dlg.selector.scan_result
             self.selected_enzymes = dlg.selected_enzymes
+            newly_added = self.selected_enzymes - prev_selected
+            self.map_visible_enzymes = (self.map_visible_enzymes & self.selected_enzymes) | newly_added
             self._apply_selections()
 
     def _on_mode_changed(self, mode: str) -> None:

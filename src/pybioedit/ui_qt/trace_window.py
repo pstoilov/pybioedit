@@ -116,7 +116,12 @@ class _QtTraceCanvas(QAbstractScrollArea):
             vw, vh = self.viewport().width(), self.viewport().height()
             ui_theme = self.preferences.resolved_ui_theme()
             is_dark = is_dark_ui_theme(self.preferences.ui_theme)
-            trace_palette = DARK_TRACE_COLORS if is_dark else TRACE_COLORS
+            nuc_colors = self.preferences.resolved_nuc_colors()
+            fallback_palette = DARK_TRACE_COLORS if is_dark else TRACE_COLORS
+            trace_palette = {
+                b: nuc_colors[b][1] if b in nuc_colors else fallback_palette[b]
+                for b in ("A", "C", "G", "T")
+            }
 
             painter.fillRect(0, 0, vw, vh, QColor(ui_theme["canvas_bg"]))
 
@@ -148,12 +153,18 @@ class _QtTraceCanvas(QAbstractScrollArea):
             pos_pen = QPen(QColor(ui_theme["ruler_fg"]))
             q_hi_col = QColor("#66bb6a" if is_dark else "#43a047")
             q_lo_col = QColor("#ef5350" if is_dark else "#e53935")
-            edited_pen = QPen(QColor("#ffab40" if is_dark else "#d84315"))
             trimmed_pen = QPen(QColor("#78909c" if is_dark else "#9e9e9e"))
-            default_base_pen = QPen(QColor("#ea80fc" if is_dark else "#6a1b9a"))
-            base_pens = {k: QPen(QColor(v)) for k, v in trace_palette.items()}
+            default_fg = (
+                nuc_colors["N"][1]
+                if "N" in nuc_colors
+                else ("#ea80fc" if is_dark else "#6a1b9a")
+            )
+            default_base_pen = QPen(QColor(default_fg))
+            base_pens = {k.upper(): QPen(QColor(fg)) for k, (_bg, fg) in nuc_colors.items()}
+            for k, v in trace_palette.items():
+                base_pens.setdefault(k, QPen(QColor(v)))
 
-            base_font = QFont("Courier New", 11, QFont.Weight.Bold)
+            base_font = QFont(self.preferences.font_family or "Courier New", 11, QFont.Weight.Bold)
             pos_font = QFont()
             pos_font.setPointSize(8)
 
@@ -191,15 +202,17 @@ class _QtTraceCanvas(QAbstractScrollArea):
                 q_h = min(22.0, (q / 60.0) * 22.0)
                 painter.fillRect(QRectF(x - 3.0, 42.0 - q_h, 6.0, q_h), q_hi_col if q >= 20 else q_lo_col)
 
-                # Base call letter
+                # Base call letter (always follows active theme / nucleotide color scheme)
                 painter.setFont(base_font)
                 if is_trimmed:
-                    painter.setPen(trimmed_pen)
-                elif is_edited:
-                    painter.setPen(edited_pen)
+                    letter_pen = trimmed_pen
                 else:
-                    painter.setPen(base_pens.get(b_ch.upper(), default_base_pen))
+                    letter_pen = base_pens.get(b_ch.upper(), default_base_pen)
+                painter.setPen(letter_pen)
                 painter.drawText(QRectF(x - 10.0, 44.0, 20.0, 22.0), Qt.AlignmentFlag.AlignCenter, b_ch)
+                if is_edited and not is_trimmed:
+                    painter.setPen(QPen(letter_pen.color(), 1.5))
+                    painter.drawLine(QPointF(x - 5.0, 64.5), QPointF(x + 5.0, 64.5))
 
             # Draw 4 fluorescence channels
             for base in ("A", "C", "G", "T"):
