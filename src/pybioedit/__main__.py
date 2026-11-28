@@ -61,8 +61,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--backend",
         choices=("tk", "qt"),
-        default=os.environ.get("PYBIOEDIT_BACKEND", "tk").strip().lower() or "tk",
-        help="UI toolkit backend to launch (default: tk; use 'qt' for PySide6).",
+        default=os.environ.get("PYBIOEDIT_BACKEND", "qt").strip().lower() or "qt",
+        help="UI toolkit backend to launch (default: qt; use 'tk' for legacy Tkinter).",
     )
     parser.add_argument(
         "files",

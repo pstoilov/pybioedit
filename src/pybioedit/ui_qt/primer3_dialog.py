@@ -26,13 +26,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..models import SequenceRecord
+from ..models import SequenceAnnotation, SequenceRecord
 from ..tools.base import ToolJobSpec
 from ..tools.primer3_config import Primer3Config, sanitize_dna_seq
+from .seq_editor_window import _pack_line_annotations
 
 
 class _QtReadOnlySequenceSelector(QAbstractScrollArea):
-    """Interactive read-only sequence canvas supporting drag selection and Target/Excluded/Included overlays."""
+    """Interactive read-only sequence canvas with stacked feature tracks, drag selection, and region overlays."""
 
     BLOCK_SIZE = 10
     RESIDUES_PER_LINE = 60
@@ -47,7 +48,11 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
         self._sel_anchor: int | None = None
         self._sel_range: tuple[int, int] | None = None  # 0-based inclusive
         self._dragging = False
-        self.setMinimumHeight(165)
+        self.lane_h: float = 13.0
+        self.lane_gap: float = 2.0
+        self._line_rects: list[tuple[float, float, int, int]] = []
+        self._ann_hit_rects: list[tuple[QRectF, SequenceAnnotation]] = []
+        self.setMinimumHeight(180)
         self._sync_scrollbars()
 
     def set_record(self, record: SequenceRecord) -> None:
@@ -87,7 +92,8 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
         _f, _cw, _ch, line_h = self._metrics()
         n = len(self._seq_str)
         total_lines = max(1, (n + self.RESIDUES_PER_LINE - 1) // self.RESIDUES_PER_LINE)
-        vis_lines = max(1, int(self.viewport().height() // line_h))
+        est_row_h = line_h + (self.lane_h + self.lane_gap if self.record.annotations else 0.0)
+        vis_lines = max(1, int(self.viewport().height() // max(16.0, est_row_h)))
         vbar = self.verticalScrollBar()
         vbar.setRange(0, max(0, total_lines - vis_lines))
         vbar.setPageStep(vis_lines)
@@ -110,16 +116,39 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
         _f, cw, _ch, line_h = self._metrics()
         left_margin = 56.0
         block_gap = 8.0
-        line_idx = self.verticalScrollBar().value() + max(0, int((y - 6.0) // line_h))
+
+        start_i: int | None = None
+        end_i: int | None = None
+        for y0, y1, s_i, e_i in self._line_rects:
+            if y0 <= y <= y1:
+                start_i, end_i = s_i, e_i
+                break
+        if start_i is None:
+            if self._line_rects:
+                if y < self._line_rects[0][0]:
+                    start_i, end_i = self._line_rects[0][2], self._line_rects[0][3]
+                else:
+                    start_i, end_i = self._line_rects[-1][2], self._line_rects[-1][3]
+            else:
+                line_idx = self.verticalScrollBar().value() + max(0, int((y - 6.0) // line_h))
+                start_i = line_idx * self.RESIDUES_PER_LINE
+                end_i = min(n, start_i + self.RESIDUES_PER_LINE)
+
         rel_x = max(0.0, x - left_margin)
         block_px = self.BLOCK_SIZE * cw + block_gap
         blk = int(rel_x // block_px)
         rem = rel_x - blk * block_px
         off = min(
-            self.RESIDUES_PER_LINE - 1,
+            max(0, (end_i - start_i) - 1),
             blk * self.BLOCK_SIZE + min(self.BLOCK_SIZE - 1, int(rem // cw)),
         )
-        return max(0, min(n - 1, line_idx * self.RESIDUES_PER_LINE + off))
+        return max(0, min(n - 1, start_i + off))
+
+    def _hit_test_annotation(self, x: float, y: float) -> SequenceAnnotation | None:
+        for rect, ann in reversed(self._ann_hit_rects):
+            if rect.contains(x, y):
+                return ann
+        return None
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self.viewport())
@@ -128,14 +157,18 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
             vw, vh = self.viewport().width(), self.viewport().height()
             painter.fillRect(0, 0, vw, vh, QColor("#ffffff"))
 
-            font, cw, ch, line_h = self._metrics()
+            font, cw, ch, _line_h = self._metrics()
             pos_font = QFont("Courier New", 8)
+            feat_font = QFont()
+            feat_font.setPointSize(7)
             pos_pen = QPen(QColor("#546e7a"))
             text_pen = QPen(QColor("#212121"))
+            ann_text_pen = QPen(QColor("#ffffff"))
             sel_bg = QColor("#bbdefb")
             tgt_bg = QColor("#c8e6c9")
             exc_bg = QColor("#ffcdd2")
             inc_bg = QColor("#fff9c4")
+            ann_color_cache: dict[str, QColor] = {}
 
             left_margin = 56.0
             block_gap = 8.0
@@ -144,12 +177,21 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
             rpl = self.RESIDUES_PER_LINE
             scroll_line = self.verticalScrollBar().value()
             total_lines = max(1, (n + rpl - 1) // rpl)
-            vis_lines = int(vh // line_h) + 2
+            annotations = self.record.annotations
 
-            for line_idx in range(scroll_line, min(total_lines, scroll_line + vis_lines)):
-                y_top = 6.0 + (line_idx - scroll_line) * line_h
+            def x_for_offset(off: int) -> float:
+                return left_margin + off * cw + (off // self.BLOCK_SIZE) * block_gap
+
+            self._line_rects = []
+            self._ann_hit_rects = []
+            cur_y = 6.0
+
+            for line_idx in range(scroll_line, total_lines):
+                if cur_y > vh:
+                    break
                 start_i = line_idx * rpl
                 end_i = min(n, start_i + rpl)
+                y_top = cur_y
 
                 painter.setFont(pos_font)
                 painter.setPen(pos_pen)
@@ -162,7 +204,7 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
                 painter.setFont(font)
                 for idx in range(start_i, end_i):
                     off = idx - start_i
-                    x0 = left_margin + off * cw + (off // self.BLOCK_SIZE) * block_gap
+                    x0 = x_for_offset(off)
                     rect = QRectF(x0, y_top, cw, ch)
                     pos_1 = idx + 1
                     bg = None
@@ -178,8 +220,75 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
                         painter.fillRect(rect, bg)
                     painter.setPen(text_pen)
                     painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, seq[idx])
+
+                # Stacked sequence feature tracks below this sequence line
+                placed = _pack_line_annotations(annotations, start_i, end_i, seq_len=n) if annotations else []
+                max_lane = max((p[0] for p in placed), default=-1)
+                ann_y0 = y_top + ch + 2.0
+                for lane_idx, a_s, a_e, segs, ann in placed:
+                    bar_y = ann_y0 + lane_idx * (self.lane_h + self.lane_gap)
+                    col_hex = ann.color or "#1565c0"
+                    bar_col = ann_color_cache.get(col_hex)
+                    if bar_col is None:
+                        bar_col = QColor(col_hex)
+                        ann_color_cache[col_hex] = bar_col
+
+                    if len(segs) > 1:
+                        lx0 = x_for_offset(a_s - start_i)
+                        lx1 = x_for_offset(a_e - start_i) + cw
+                        mid_y = bar_y + self.lane_h / 2.0
+                        painter.setPen(QPen(bar_col, 1.5))
+                        painter.drawLine(int(lx0), int(mid_y), int(lx1), int(mid_y))
+
+                    labeled = False
+                    for seg_s1, seg_e1 in segs:
+                        s_clip = max(start_i, seg_s1 - 1)
+                        e_clip = min(end_i - 1, seg_e1 - 1)
+                        if e_clip < s_clip:
+                            continue
+                        bx0 = x_for_offset(s_clip - start_i)
+                        bx1 = x_for_offset(e_clip - start_i) + cw
+                        bar_rect = QRectF(bx0, bar_y, max(8.0, bx1 - bx0), self.lane_h)
+                        painter.fillRect(bar_rect, bar_col)
+                        self._ann_hit_rects.append((bar_rect, ann))
+                        if not labeled:
+                            painter.setFont(feat_font)
+                            painter.setPen(ann_text_pen)
+                            arrow = " <" if ann.strand == "-" else (" >" if ann.strand == "+" else "")
+                            lbl = f"{ann.label}{arrow}"
+                            painter.drawText(
+                                bar_rect.adjusted(3, 0, -2, 0),
+                                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                                lbl,
+                            )
+                            labeled = True
+
+                ann_block_h = (max_lane + 1) * (self.lane_h + self.lane_gap) + (2.0 if max_lane >= 0 else 0.0)
+                block_bot = y_top + ch + ann_block_h + 6.0
+                self._line_rects.append((y_top, block_bot, start_i, end_i))
+                cur_y = block_bot
         finally:
             painter.end()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position()
+            ann = self._hit_test_annotation(pos.x(), pos.y())
+            if ann is not None and len(self._seq_str) > 0:
+                n = len(self._seq_str)
+                segs = ann.resolved_segments(n)
+                if segs:
+                    s0 = max(0, min(n - 1, segs[0][0] - 1))
+                    s1 = max(s0, min(n - 1, segs[-1][1] - 1))
+                else:
+                    s0 = max(0, min(n - 1, ann.start - 1))
+                    s1 = max(s0, min(n - 1, ann.end - 1))
+                self._sel_anchor = s0
+                self._sel_range = (s0, s1)
+                self._dragging = False
+                self.viewport().update()
+                return
+        super().mouseDoubleClickEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
@@ -201,7 +310,6 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
 
     def mouseReleaseEvent(self, _event: QMouseEvent) -> None:
         self._dragging = False
-
 
 class QtPrimer3MainTab(QWidget):
     """Main tab matching Tkinter's Primer3MainTab (sequence selector, 3 region lists, oligo overrides)."""

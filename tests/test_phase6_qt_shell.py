@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+from unittest import mock
 from pathlib import Path
 import unittest
 
@@ -12,7 +14,11 @@ from pybioedit.ui_qt.icons import QT_ICON_MAP
 
 class TestQtShellPhase3(unittest.TestCase):
     def test_cli_parser_supports_backend_flag(self) -> None:
-        parser = build_arg_parser()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PYBIOEDIT_BACKEND", None)
+            parser = build_arg_parser()
+            ns_default = parser.parse_args([])
+            self.assertEqual(ns_default.backend, "qt")
         ns_qt = parser.parse_args(["--backend", "qt", "sample.fasta"])
         self.assertEqual(ns_qt.backend, "qt")
         self.assertEqual(ns_qt.files, ["sample.fasta"])
