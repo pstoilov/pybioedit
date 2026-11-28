@@ -75,6 +75,7 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
     status_changed = Signal(str)
     context_menu_requested = Signal(object, object, int)
     annotation_double_clicked = Signal(int)
+    edit_mode_changed = Signal(str)
     BLOCK_SIZE = 10
 
     def __init__(
@@ -102,6 +103,13 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
     def zoom(self, delta: int) -> None:
         self.font_size = max(7, min(26, self.font_size + delta))
         self._sync_scrollbars()
+        self.viewport().update()
+
+    def set_edit_mode(self, mode: str) -> None:
+        norm = "overwrite" if str(mode).strip().lower() == "overwrite" else "insert"
+        if self.edit_mode != norm:
+            self.edit_mode = norm
+            self.edit_mode_changed.emit(norm)
         self.viewport().update()
 
     def _metrics(self) -> tuple[QFont, float, float]:
@@ -257,8 +265,28 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
                     painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, base)
 
                     if idx == self.controller.cursor_pos:
+                        if self.edit_mode == "overwrite":
+                            ovr_fill = QColor(cursor_pen.color())
+                            ovr_fill.setAlpha(45)
+                            painter.fillRect(rect.adjusted(1, 1, -1, -1), ovr_fill)
+                            painter.setPen(cursor_pen)
+                            painter.drawRect(rect.adjusted(1, 1, -1, -1))
+                        else:
+                            painter.setPen(cursor_pen)
+                            painter.drawLine(int(x0), int(seq_y), int(x0), int(seq_y + ch))
+
+                if self.controller.cursor_pos == n and end_i == n:
+                    end_x = x_for_offset(end_i - start_i)
+                    end_rect = QRectF(end_x, seq_y, cw, ch)
+                    if self.edit_mode == "overwrite":
+                        ovr_fill = QColor(cursor_pen.color())
+                        ovr_fill.setAlpha(45)
+                        painter.fillRect(end_rect.adjusted(1, 1, -1, -1), ovr_fill)
                         painter.setPen(cursor_pen)
-                        painter.drawLine(int(x0), int(seq_y), int(x0), int(seq_y + ch))
+                        painter.drawRect(end_rect.adjusted(1, 1, -1, -1))
+                    else:
+                        painter.setPen(cursor_pen)
+                        painter.drawLine(int(end_x), int(seq_y), int(end_x), int(seq_y + ch))
 
                 # Stacked non-overlapping feature bars (with discontinuous exon blocks + dashed intron connector)
                 placed = _pack_line_annotations(
@@ -447,6 +475,11 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
             self.controller.delete_selection_or_char(backspace=True)
         elif key == Qt.Key.Key_Delete:
             self.controller.delete_selection_or_char(backspace=False)
+        elif key == Qt.Key.Key_Insert:
+            next_mode = "overwrite" if self.edit_mode == "insert" else "insert"
+            self.set_edit_mode(next_mode)
+            self.status_changed.emit(f"Edit mode: {next_mode.title()}")
+            return
         else:
             txt = event.text()
             if txt and len(txt) == 1 and (txt.isalpha() or txt in "-.*"):
@@ -591,6 +624,7 @@ class QtSequenceEditorWindow(QMainWindow):
         self.canvas.status_changed.connect(self.statusBar().showMessage)
         self.canvas.context_menu_requested.connect(self._show_context_menu)
         self.canvas.annotation_double_clicked.connect(self.edit_annotation_at)
+        self.canvas.edit_mode_changed.connect(self._sync_edit_mode_combo)
 
         self._icon_actions: list[tuple[str, QAction]] = []
         self._build_toolbar()
@@ -630,6 +664,12 @@ class QtSequenceEditorWindow(QMainWindow):
         self.name_edit.setMaximumWidth(200)
         self.name_edit.textChanged.connect(self._on_name_changed)
         tb.addWidget(self.name_edit)
+
+        tb.addSeparator()
+        self.edit_mode_combo = QComboBox(tb)
+        self.edit_mode_combo.addItems(["Insert", "Overwrite"])
+        self.edit_mode_combo.currentTextChanged.connect(self._on_edit_mode_changed)
+        tb.addWidget(self.edit_mode_combo)
 
         tb.addSeparator()
         for key, label, slot in (
@@ -675,6 +715,15 @@ class QtSequenceEditorWindow(QMainWindow):
         zo = QAction(self._theme_icon("view.zoom_out"), "Zoom Out", self)
         zo.triggered.connect(lambda: self.canvas.zoom(-2))
         tb.addAction(self._track_action("view.zoom_out", zo))
+
+    def _on_edit_mode_changed(self, val: str) -> None:
+        self.canvas.set_edit_mode(val.lower())
+
+    def _sync_edit_mode_combo(self, mode: str) -> None:
+        if hasattr(self, 'edit_mode_combo'):
+            self.edit_mode_combo.blockSignals(True)
+            self.edit_mode_combo.setCurrentText('Overwrite' if mode == 'overwrite' else 'Insert')
+            self.edit_mode_combo.blockSignals(False)
 
     def _on_name_changed(self, text: str) -> None:
         self.controller.record.name = text.strip() or self.controller.record.name

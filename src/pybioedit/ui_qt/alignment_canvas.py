@@ -24,6 +24,7 @@ class QtAlignmentCanvas(QAbstractScrollArea):
 
     status_changed = Signal(str)
     context_menu_requested = Signal(object, int)
+    edit_mode_changed = Signal(str)
 
     def __init__(
         self,
@@ -54,6 +55,13 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         self.viewport().setAutoFillBackground(False)
         self.viewport().setMouseTracking(True)
         self._sync_scrollbars()
+
+    def set_edit_mode(self, mode: str) -> None:
+        norm = "overwrite" if str(mode).strip().lower() == "overwrite" else "insert"
+        if self.edit_mode != norm:
+            self.edit_mode = norm
+            self.edit_mode_changed.emit(norm)
+        self.viewport().update()
 
     def set_preferences(self, prefs: UserPreferences) -> None:
         self.preferences = prefs
@@ -224,8 +232,32 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                         painter.drawText(cell_rect, Qt.AlignmentFlag.AlignCenter, disp_ch)
 
                     if r_idx == self.controller.cursor_row and c_idx == self.controller.cursor_col:
-                        painter.setPen(cursor_pen)
-                        painter.drawRect(cell_rect.adjusted(1, 1, -1, -1))
+                        if self.edit_mode == "overwrite":
+                            ovr_fill = QColor(cursor_pen.color())
+                            ovr_fill.setAlpha(45)
+                            painter.fillRect(cell_rect.adjusted(1, 1, -1, -1), ovr_fill)
+                            painter.setPen(cursor_pen)
+                            painter.drawRect(cell_rect.adjusted(1, 1, -1, -1))
+                        else:
+                            painter.setPen(cursor_pen)
+                            painter.drawLine(int(x0), int(y0 + 1), int(x0), int(y0 + eff_h - 1))
+
+            # Draw cursor if positioned right after the last column (end-of-row insertion)
+            cur_r = self.controller.cursor_row
+            cur_c = self.controller.cursor_col
+            if scroll_y <= cur_r < end_row and cur_c == end_col and end_col == total_cols:
+                y0 = self.header_h + (cur_r - scroll_y) * eff_h
+                x0 = self.name_col_w + (cur_c - scroll_x) * eff_w
+                end_rect = QRectF(x0, y0, eff_w, eff_h)
+                if self.edit_mode == "overwrite":
+                    ovr_fill = QColor(cursor_pen.color())
+                    ovr_fill.setAlpha(45)
+                    painter.fillRect(end_rect.adjusted(1, 1, -1, -1), ovr_fill)
+                    painter.setPen(cursor_pen)
+                    painter.drawRect(end_rect.adjusted(1, 1, -1, -1))
+                else:
+                    painter.setPen(cursor_pen)
+                    painter.drawLine(int(x0), int(y0 + 1), int(x0), int(y0 + eff_h - 1))
 
             # Top ruler & consensus/reference header
             painter.fillRect(self.name_col_w, 0, vw - self.name_col_w, self.header_h, QColor(ui_theme["header_bg"]))
@@ -286,7 +318,7 @@ class QtAlignmentCanvas(QAbstractScrollArea):
             painter.setPen(name_fg_pen)
             painter.drawText(QRectF(8, 4, self.name_col_w - 12, 18), Qt.AlignmentFlag.AlignLeft, f"Sequences: {total_rows}")
             painter.setPen(cons_pen)
-            cons_label = f"Ref: {ref_rec.name}" if ref_rec is not None else "Consensus"
+            cons_label = f"Ref: {ref_rec.name}" if ref_rec is not None else "Ref: Consensus"
             elided_cons = ui_fm.elidedText(cons_label, Qt.TextElideMode.ElideRight, max(16.0, self.name_col_w - 14.0))
             painter.drawText(QRectF(8, 24, self.name_col_w - 12, 18), Qt.AlignmentFlag.AlignLeft, elided_cons)
 
@@ -302,6 +334,12 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         if abs(pos.x() - self.name_col_w) <= 5.0 and event.button() == Qt.MouseButton.LeftButton:
             self._resizing_splitter = True
             self.viewport().setCursor(Qt.CursorShape.SplitHCursor)
+            return
+
+        if pos.y() < self.header_h:
+            if event.button() == Qt.MouseButton.RightButton:
+                gpos = event.globalPosition().toPoint()
+                self.context_menu_requested.emit(gpos, -1)
             return
 
         row, col = self._pos_to_row_col(pos.x(), pos.y())
@@ -440,6 +478,11 @@ class QtAlignmentCanvas(QAbstractScrollArea):
             self.controller.delete_char(backspace=True)
         elif key == Qt.Key.Key_Delete:
             self.controller.delete_char(backspace=False)
+        elif key == Qt.Key.Key_Insert:
+            next_mode = "overwrite" if self.edit_mode == "insert" else "insert"
+            self.set_edit_mode(next_mode)
+            self.status_changed.emit(f"Edit mode: {next_mode.title()}")
+            return
         else:
             txt = event.text()
             if txt and len(txt) == 1 and (txt.isalpha() or txt in "-.*"):

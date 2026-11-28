@@ -26,7 +26,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..config.preferences import UserPreferences, load_preferences
 from ..models import SequenceAnnotation, SequenceRecord
+from .icons import is_dark_ui_theme
 from ..tools.base import ToolJobSpec
 from ..tools.primer3_config import Primer3Config, sanitize_dna_seq
 from .seq_editor_window import _pack_line_annotations
@@ -38,9 +40,15 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
     BLOCK_SIZE = 10
     RESIDUES_PER_LINE = 60
 
-    def __init__(self, record: SequenceRecord, parent=None):
+    def __init__(
+        self,
+        record: SequenceRecord,
+        preferences: UserPreferences | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.record = record
+        self.preferences = preferences or load_preferences()
         self._seq_str = sanitize_dna_seq(record.ungapped_sequence_str)
         self._targets: list[tuple[int, int]] = []
         self._excluded: list[tuple[int, int]] = []
@@ -155,19 +163,21 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
         try:
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
             vw, vh = self.viewport().width(), self.viewport().height()
-            painter.fillRect(0, 0, vw, vh, QColor("#ffffff"))
+            ui_theme = self.preferences.resolved_ui_theme()
+            is_dark = is_dark_ui_theme(self.preferences.ui_theme)
+            painter.fillRect(0, 0, vw, vh, QColor(ui_theme["canvas_bg"]))
 
             font, cw, ch, _line_h = self._metrics()
             pos_font = QFont("Courier New", 8)
             feat_font = QFont()
             feat_font.setPointSize(7)
-            pos_pen = QPen(QColor("#546e7a"))
-            text_pen = QPen(QColor("#212121"))
+            pos_pen = QPen(QColor(ui_theme["ruler_fg"]))
+            text_pen = QPen(QColor(ui_theme["name_fg"]))
             ann_text_pen = QPen(QColor("#ffffff"))
-            sel_bg = QColor("#bbdefb")
-            tgt_bg = QColor("#c8e6c9")
-            exc_bg = QColor("#ffcdd2")
-            inc_bg = QColor("#fff9c4")
+            sel_bg = QColor(ui_theme["block_sel_bg"] if is_dark else "#bbdefb")
+            tgt_bg = QColor("#1b3b28" if is_dark else "#c8e6c9")
+            exc_bg = QColor("#4a1f24" if is_dark else "#ffcdd2")
+            inc_bg = QColor("#453c17" if is_dark else "#fff9c4")
             ann_color_cache: dict[str, QColor] = {}
 
             left_margin = 56.0
@@ -314,9 +324,16 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
 class QtPrimer3MainTab(QWidget):
     """Main tab matching Tkinter's Primer3MainTab (sequence selector, 3 region lists, oligo overrides)."""
 
-    def __init__(self, record: SequenceRecord, cfg: Primer3Config, parent=None):
+    def __init__(
+        self,
+        record: SequenceRecord,
+        cfg: Primer3Config,
+        preferences: UserPreferences | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.record = record
+        self.preferences = preferences or load_preferences()
         self._targets: list[tuple[int, int]] = list(cfg.targets)
         self._excluded: list[tuple[int, int]] = list(cfg.excluded_regions)
         self._included: list[tuple[int, int]] = list(cfg.included_regions)

@@ -58,5 +58,56 @@ class TestContigAssemblerStep1(unittest.TestCase):
         self.assertEqual(res.contigs[0].consensus_record.sequence_str, full_target)
 
 
+    def test_indel_insertion_and_deletion_assembly(self) -> None:
+        template = (
+            "ATGCGATCGATCGTAGCTAGCTAGCGATCGATGCTAGCTAGCATCGATCGTAGCTAGCGATCGA"
+            "TGCTAGCTAGCATCGATCGATCGATGCTAG"
+        )
+        # Read 1: prefix (0..62)
+        r1 = SequenceRecord.from_str("Read_Fwd1", template[:62])
+        # Read 2: suffix (20..end) with a 2-bp deletion at index 35..37
+        r2_seq = template[20:35] + template[37:]
+        r2 = SequenceRecord.from_str("Read_Del", r2_seq)
+        # Read 3: middle (10..78) with a 1-bp insertion ('A') at index 45
+        r3_seq = template[10:45] + "A" + template[45:78]
+        r3 = SequenceRecord.from_str("Read_Ins", r3_seq)
+
+        res = assemble_contigs(
+            [r1, r2, r3],
+            ContigAssemblyConfig(min_overlap=20, min_identity=0.85, consensus_threshold=0.6),
+        )
+        self.assertEqual(len(res.contigs), 1)
+        contig = res.contigs[0]
+        self.assertEqual(contig.num_reads, 3)
+        assert contig.consensus_record is not None
+        # All aligned rows (including consensus) must have identical length
+        aln_recs = contig.to_alignment_records(include_consensus=True)
+        self.assertEqual(len({len(r.sequence_str) for r in aln_recs}), 1)
+        # Ungapped consensus should recover the true template (majority vote resolves both indels)
+        self.assertEqual(contig.consensus_record.ungapped_sequence_str, template)
+
+    def test_reverse_complement_read_with_indel_and_containment(self) -> None:
+        template = (
+            "GCTAGCTACGATCGATCGTAGCTAGCATCGATCGATGCTAGCTAGCATCGATCGTAGCTAGCTA"
+            "CGATCGATGCTAGCTAGCATCGATCGTAGC"
+        )
+        r_long = SequenceRecord.from_str("Long_Fwd", template)
+        # Contained reverse-complement read with a 1-bp deletion in the middle
+        inner = template[15:40] + template[41:75]
+        r_rc_del = SequenceRecord.from_str("Inner_RevDel", _revcomp(inner))
+
+        res = assemble_contigs(
+            [r_long, r_rc_del],
+            ContigAssemblyConfig(min_overlap=20, min_identity=0.85, allow_reverse_complement=True),
+        )
+        self.assertEqual(len(res.contigs), 1)
+        contig = res.contigs[0]
+        self.assertEqual(contig.num_reads, 2)
+        self.assertIn("Inner_RevDel-", contig.revcomp_reads)
+        # Verify internal gap was introduced in the shorter read
+        rev_rec = [r for r in contig.read_records if r.name == "Inner_RevDel-"][0]
+        trimmed_rev = rev_rec.sequence_str.strip("-")
+        self.assertIn("-", trimmed_rev)
+
 if __name__ == "__main__":
     unittest.main()

@@ -47,7 +47,14 @@ from ..controllers import TraceController
 from ..io.trace_io import encode_scf_v3, load_chromatogram_file
 from ..models import ChromatogramData, SequenceRecord
 from ..variant_caller import VariantCall, call_variants_against_reference, format_variants_tsv
-from .icons import get_qicon
+from .icons import get_qicon, is_dark_ui_theme
+
+DARK_TRACE_COLORS: dict[str, str] = {
+    "A": "#69f0ae",
+    "C": "#40c4ff",
+    "G": "#ffd740",
+    "T": "#ff5252",
+}
 
 
 class _QtTraceCanvas(QAbstractScrollArea):
@@ -57,9 +64,15 @@ class _QtTraceCanvas(QAbstractScrollArea):
     context_menu_requested = Signal(object, int)
     trace_mutated = Signal()
 
-    def __init__(self, controller: TraceController, parent=None):
+    def __init__(
+        self,
+        controller: TraceController,
+        preferences: UserPreferences | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.controller = controller
+        self.preferences = preferences or load_preferences()
         self.px_per_sample: float = 2.4
         self.y_gain: float = 1.0
         self.show_channels: dict[str, bool] = {"A": True, "C": True, "G": True, "T": True}
@@ -101,7 +114,11 @@ class _QtTraceCanvas(QAbstractScrollArea):
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             vw, vh = self.viewport().width(), self.viewport().height()
-            painter.fillRect(0, 0, vw, vh, QColor("#ffffff"))
+            ui_theme = self.preferences.resolved_ui_theme()
+            is_dark = is_dark_ui_theme(self.preferences.ui_theme)
+            trace_palette = DARK_TRACE_COLORS if is_dark else TRACE_COLORS
+
+            painter.fillRect(0, 0, vw, vh, QColor(ui_theme["canvas_bg"]))
 
             chrom = self.controller.chrom
             n_samp = chrom.num_samples
@@ -118,23 +135,23 @@ class _QtTraceCanvas(QAbstractScrollArea):
             trim_r = chrom.trim_right if chrom.trim_right is not None else len(chrom.bases)
 
             # Top header band
-            painter.fillRect(QRectF(0, 0, vw, top_band_h), QColor("#f5f7f8"))
-            painter.setPen(QPen(QColor("#cfd8dc"), 1))
+            painter.fillRect(QRectF(0, 0, vw, top_band_h), QColor(ui_theme["header_bg"]))
+            painter.setPen(QPen(QColor(ui_theme["splitter_fg"]), 1))
             painter.drawLine(0, int(top_band_h), vw, int(top_band_h))
 
-            # Pre-cache colors & pens
-            trim_bg = QColor("#eceff1")
-            sel_bg = QColor("#fff9c4")
-            sel_border = QPen(QColor("#fbc02d"), 1.5)
-            guide_sel = QPen(QColor("#90a4ae"), 1, Qt.PenStyle.DashLine)
-            guide_norm = QPen(QColor("#e0e0e0"), 1, Qt.PenStyle.DashLine)
-            pos_pen = QPen(QColor("#455a64"))
-            q_hi_col = QColor("#43a047")
-            q_lo_col = QColor("#e53935")
-            edited_pen = QPen(QColor("#d84315"))
-            trimmed_pen = QPen(QColor("#9e9e9e"))
-            default_base_pen = QPen(QColor("#6a1b9a"))
-            base_pens = {k: QPen(QColor(v)) for k, v in TRACE_COLORS.items()}
+            # Pre-cache theme-aware colors & pens
+            trim_bg = QColor("#2b2d30" if is_dark else "#eceff1")
+            sel_bg = QColor(ui_theme["block_sel_bg"] if is_dark else "#fff9c4")
+            sel_border = QPen(QColor(ui_theme["block_sel_outline"] if is_dark else "#fbc02d"), 1.5)
+            guide_sel = QPen(QColor("#546e7a" if is_dark else "#90a4ae"), 1, Qt.PenStyle.DashLine)
+            guide_norm = QPen(QColor("#32353b" if is_dark else "#e0e0e0"), 1, Qt.PenStyle.DashLine)
+            pos_pen = QPen(QColor(ui_theme["ruler_fg"]))
+            q_hi_col = QColor("#66bb6a" if is_dark else "#43a047")
+            q_lo_col = QColor("#ef5350" if is_dark else "#e53935")
+            edited_pen = QPen(QColor("#ffab40" if is_dark else "#d84315"))
+            trimmed_pen = QPen(QColor("#78909c" if is_dark else "#9e9e9e"))
+            default_base_pen = QPen(QColor("#ea80fc" if is_dark else "#6a1b9a"))
+            base_pens = {k: QPen(QColor(v)) for k, v in trace_palette.items()}
 
             base_font = QFont("Courier New", 11, QFont.Weight.Bold)
             pos_font = QFont()
@@ -202,7 +219,7 @@ class _QtTraceCanvas(QAbstractScrollArea):
                         started = True
                     else:
                         path.lineTo(QPointF(x, y))
-                painter.setPen(QPen(QColor(TRACE_COLORS.get(base, "#424242")), 1.6))
+                painter.setPen(QPen(QColor(trace_palette.get(base, "#b0bec5" if is_dark else "#424242")), 1.6))
                 painter.drawPath(path)
         finally:
             painter.end()
@@ -449,7 +466,7 @@ class QtChromatogramWindow(QMainWindow):
         self._reference_records = list(reference_records or [])
         self._icon_actions: list[tuple[str, QAction]] = []
 
-        self.canvas = _QtTraceCanvas(self.controller, parent=self)
+        self.canvas = _QtTraceCanvas(self.controller, preferences=self.preferences, parent=self)
         self.setCentralWidget(self.canvas)
         self.canvas.status_changed.connect(self.statusBar().showMessage)
         self.canvas.context_menu_requested.connect(self._show_context_menu)
@@ -466,8 +483,10 @@ class QtChromatogramWindow(QMainWindow):
     def refresh_icons(self, preferences: UserPreferences | None = None) -> None:
         if preferences is not None:
             self.preferences = preferences
+            self.canvas.preferences = preferences
         for key, act in self._icon_actions:
             act.setIcon(self._theme_icon(key))
+        self.canvas.viewport().update()
 
     def _build_toolbar(self) -> None:
         tb = QToolBar("Trace Toolbar", self)

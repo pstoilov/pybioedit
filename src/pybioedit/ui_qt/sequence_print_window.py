@@ -35,7 +35,8 @@ from ..io.sequence_export import (
     export_annotated_sequence_graphic,
 )
 from ..models import SequenceRecord
-from .icons import get_qicon
+from ..config.preferences import UserPreferences, load_preferences
+from .icons import get_qicon, is_dark_ui_theme
 
 
 class QtFeatureVisibilityDialog(QDialog):
@@ -102,8 +103,9 @@ class QtFeatureVisibilityDialog(QDialog):
 class _QtPrintPreviewCanvas(QWidget):
     """QPainter live preview of paginated annotated sequence sheets."""
 
-    def __init__(self, parent=None):
+    def __init__(self, preferences: UserPreferences | None = None, parent=None):
         super().__init__(parent)
+        self.preferences = preferences or load_preferences()
         self._scene = None
         self._page = None
         self._bands: list[tuple[float, float]] = []
@@ -128,7 +130,10 @@ class _QtPrintPreviewCanvas(QWidget):
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-            painter.fillRect(self.rect(), QColor("#eef2f5"))
+            ui_theme = self.preferences.resolved_ui_theme()
+            is_dark = is_dark_ui_theme(self.preferences.ui_theme)
+            backdrop = QColor(ui_theme["canvas_bg"]) if is_dark else QColor("#eef2f5")
+            painter.fillRect(self.rect(), backdrop)
             if self._scene is None or self._page is None:
                 return
 
@@ -266,17 +271,15 @@ class QtSequencePrintExportWindow(QMainWindow):
         tb.setIconSize(QSize(18, 18))
         self.addToolBar(tb)
 
-        exp_act = QAction(get_qicon("file.export"), "Export Graphic (SVG/PDF/PNG)", self)
-        exp_act.triggered.connect(self.export_graphic)
-        tb.addAction(exp_act)
-
-        feat_act = QAction(get_qicon("seq.features"), "Feature Visibility", self)
-        feat_act.triggered.connect(self.open_feature_visibility_dialog)
-        tb.addAction(feat_act)
-
-        apply_act = QAction(get_qicon("file.save"), "Apply Page / Box Settings", self)
-        apply_act.triggered.connect(self.redraw)
-        tb.addAction(apply_act)
+        for key, label, slot in (
+            ("file.export", "Export Graphic (SVG/PDF/PNG)", self.export_graphic),
+            ("seq.features", "Feature Visibility", self.open_feature_visibility_dialog),
+            ("file.save", "Apply Page / Box Settings", self.redraw),
+        ):
+            act = QAction(get_qicon(key, theme_name=self.preferences.ui_theme), label, self)
+            act.triggered.connect(slot)
+            self._icon_actions.append((key, act))
+            tb.addAction(act)
 
         tb.addSeparator()
         sz_up = QAction("A+", self)
@@ -289,13 +292,14 @@ class QtSequencePrintExportWindow(QMainWindow):
         sz_dn.triggered.connect(lambda: self.adjust_size(-0.15))
         tb.addAction(sz_dn)
 
-        zi = QAction(get_qicon("view.zoom_in"), "Zoom In Preview", self)
-        zi.triggered.connect(lambda: self.adjust_zoom(0.15))
-        tb.addAction(zi)
-
-        zo = QAction(get_qicon("view.zoom_out"), "Zoom Out Preview", self)
-        zo.triggered.connect(lambda: self.adjust_zoom(-0.15))
-        tb.addAction(zo)
+        for key, label, delta in (
+            ("view.zoom_in", "Zoom In Preview", 0.15),
+            ("view.zoom_out", "Zoom Out Preview", -0.15),
+        ):
+            act = QAction(get_qicon(key, theme_name=self.preferences.ui_theme), label, self)
+            act.triggered.connect(lambda _checked=False, d=delta: self.adjust_zoom(d))
+            self._icon_actions.append((key, act))
+            tb.addAction(act)
 
         tb.addSeparator()
         self.preset_cb = QComboBox(tb)
@@ -334,6 +338,14 @@ class QtSequencePrintExportWindow(QMainWindow):
         self.multipage_chk.setChecked(True)
         self.multipage_chk.toggled.connect(lambda _c: self.redraw())
         tb.addWidget(self.multipage_chk)
+
+    def refresh_icons(self, preferences: UserPreferences | None = None) -> None:
+        if preferences is not None:
+            self.preferences = preferences
+            self.preview.preferences = preferences
+        for key, act in self._icon_actions:
+            act.setIcon(get_qicon(key, theme_name=self.preferences.ui_theme))
+        self.preview.update()
 
     def adjust_zoom(self, delta: float) -> None:
         self.view_zoom = max(0.5, min(2.5, round(self.view_zoom + delta, 2)))

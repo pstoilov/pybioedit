@@ -134,10 +134,8 @@ class QtContigAssemblyDialog(QDialog):
             self.status_lbl.setText("No contigs assembled.")
             return
         first = res.contigs[0]
-        records = (
-            [first.consensus_record] + list(first.aligned_records)
-            if (cfg.include_consensus_in_alignment and first.consensus_record is not None)
-            else list(first.aligned_records)
+        records = first.to_alignment_records(
+            include_consensus=cfg.include_consensus_in_alignment
         )
         self.status_lbl.setText(
             f"Assembled {len(res.contigs)} contig(s); opening {first.contig_id} ({len(records)} rows)."

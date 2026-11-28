@@ -72,16 +72,23 @@ class _AlignerWorker(QThread):
 
 
 class _EntropyPlotWidget(QWidget):
-    def __init__(self, entropies: list[float], parent=None):
+    def __init__(
+        self,
+        entropies: list[float],
+        preferences: UserPreferences | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.entropies = entropies
+        self.preferences = preferences or load_preferences()
         self.setMinimumSize(640, 260)
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
         try:
             w, h = self.width(), self.height()
-            painter.fillRect(0, 0, w, h, QColor("#ffffff"))
+            ui_theme = self.preferences.resolved_ui_theme()
+            painter.fillRect(0, 0, w, h, QColor(ui_theme["canvas_bg"]))
             if not self.entropies:
                 return
             pad_l, pad_r, pad_t, pad_b = 44.0, 16.0, 16.0, 28.0
@@ -89,12 +96,12 @@ class _EntropyPlotWidget(QWidget):
             plot_h = max(10.0, h - pad_t - pad_b)
             max_h = max(2.0, max(self.entropies))
 
-            painter.setPen(QPen(QColor("#90a4ae"), 1))
+            painter.setPen(QPen(QColor(ui_theme["splitter_fg"]), 1))
             painter.drawRect(QRectF(pad_l, pad_t, plot_w, plot_h))
 
             n = len(self.entropies)
             bar_w = max(1.0, plot_w / max(1, n))
-            bar_col = QColor("#1565c0")
+            bar_col = QColor(ui_theme["header_fg"])
             for idx, val in enumerate(self.entropies):
                 bh = (val / max_h) * plot_h
                 x0 = pad_l + idx * bar_w
@@ -106,15 +113,28 @@ class _EntropyPlotWidget(QWidget):
 class QtEntropyPlotDialog(QDialog):
     """Simple HiDPI Positional Shannon Entropy (Hx) plot dialog."""
 
-    def __init__(self, records: list[SequenceRecord], parent=None):
+    def __init__(
+        self,
+        records: list[SequenceRecord],
+        preferences: UserPreferences | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
+        self.preferences = preferences or load_preferences()
         self.setWindowTitle("Positional Entropy (Hx) Plot")
         self.resize(740, 340)
         entropies = compute_shannon_entropy(records)
         lay = QVBoxLayout(self)
         avg_h = (sum(entropies) / len(entropies)) if entropies else 0.0
         lay.addWidget(QLabel(f"Columns: {len(entropies)} | Mean Hx: {avg_h:.3f} bits | Max Hx: {max(entropies, default=0.0):.3f} bits", self))
-        lay.addWidget(_EntropyPlotWidget(entropies, self), stretch=1)
+        self.plot_widget = _EntropyPlotWidget(entropies, preferences=self.preferences, parent=self)
+        lay.addWidget(self.plot_widget, stretch=1)
+
+    def refresh_icons(self, preferences: UserPreferences | None = None) -> None:
+        if preferences is not None:
+            self.preferences = preferences
+            self.plot_widget.preferences = preferences
+        self.plot_widget.update()
 
 
 class QtMainWindow(QMainWindow):
@@ -136,6 +156,7 @@ class QtMainWindow(QMainWindow):
         self.setCentralWidget(self.canvas)
         self.canvas.status_changed.connect(self.statusBar().showMessage)
         self.canvas.context_menu_requested.connect(self._show_sequence_context_menu)
+        self.canvas.edit_mode_changed.connect(self._sync_edit_mode_combo)
 
         self._actions: dict[str, QAction] = {}
         self._build_actions()
@@ -235,7 +256,7 @@ class QtMainWindow(QMainWindow):
         seq_m.addAction("Toggle Linear / Circular Topology", self.toggle_selected_topology)
         seq_m.addAction("Sorted Six Frame Translation...", self.open_six_frame_translation)
         seq_m.addAction("Set Selected as Reference Row", self.set_selected_as_reference)
-        seq_m.addAction("Clear Reference Row", self.clear_reference_row)
+        seq_m.addAction("Set Consensus as Reference Row", self.set_consensus_as_reference)
         seq_m.addSeparator()
         seq_m.addAction("Reverse Complement (Selected)", lambda: self.transform_selected("revcomp"))
         seq_m.addAction("Reverse Complement (All)", self.reverse_complement_all)
@@ -337,7 +358,13 @@ class QtMainWindow(QMainWindow):
         tb.addWidget(self.thresh_spin)
 
     def _on_edit_mode_changed(self, val: str) -> None:
-        self.canvas.edit_mode = val.lower()
+        self.canvas.set_edit_mode(val.lower())
+
+    def _sync_edit_mode_combo(self, mode: str) -> None:
+        if hasattr(self, 'edit_mode_combo'):
+            self.edit_mode_combo.blockSignals(True)
+            self.edit_mode_combo.setCurrentText('Overwrite' if mode == 'overwrite' else 'Insert')
+            self.edit_mode_combo.blockSignals(False)
 
     def _on_tool_mode_changed(self, val: str) -> None:
         self.canvas.tool_mode = val.lower()
@@ -380,6 +407,13 @@ class QtMainWindow(QMainWindow):
         return []
 
     def _show_sequence_context_menu(self, global_pos: QPoint, row: int) -> None:
+        if row < 0:
+            menu = QMenu(self)
+            act_cons = menu.addAction("Set Consensus as Reference Row", self.set_consensus_as_reference)
+            act_cons.setCheckable(True)
+            act_cons.setChecked(self.controller.reference_row is None)
+            menu.exec(global_pos)
+            return
         if not (0 <= row < len(self.controller.records)):
             return
         menu = QMenu(self)
@@ -393,6 +427,9 @@ class QtMainWindow(QMainWindow):
         menu.addAction("Delete Sequence(s)", self.delete_selected_sequences)
         menu.addSeparator()
         menu.addAction("Set as Reference Row", self.set_selected_as_reference)
+        act_cons = menu.addAction("Set Consensus as Reference Row", self.set_consensus_as_reference)
+        act_cons.setCheckable(True)
+        act_cons.setChecked(self.controller.reference_row is None)
         menu.addAction("Toggle Translation", self.toggle_selected_translation)
         menu.addAction("Sorted Six Frame Translation...", self.open_six_frame_translation)
         menu.addAction("Reverse Complement", lambda: self.transform_selected("revcomp"))
@@ -620,11 +657,17 @@ class QtMainWindow(QMainWindow):
         rows = self._target_rows()
         if rows:
             self.controller.reference_row = rows[0]
+            rec = self.controller.records[rows[0]]
+            self.statusBar().showMessage(f"Reference row set to '{rec.name}'")
             self.canvas.viewport().update()
 
-    def clear_reference_row(self) -> None:
+    def set_consensus_as_reference(self) -> None:
         self.controller.reference_row = None
+        self.statusBar().showMessage("Reference row set to Consensus")
         self.canvas.viewport().update()
+
+    def clear_reference_row(self) -> None:
+        self.set_consensus_as_reference()
 
     def transform_selected(self, op: str) -> None:
         rows = self._target_rows()
@@ -729,7 +772,7 @@ class QtMainWindow(QMainWindow):
         idx = max(0, min(self.controller.cursor_row, len(self.controller.records) - 1))
         from .plasmid_map_window import QtPlasmidMapWindow
 
-        win = QtPlasmidMapWindow(self.controller.records[idx], parent=self)
+        win = QtPlasmidMapWindow(self.controller.records[idx], preferences=self.preferences, parent=self)
         win.show()
         self._child_windows.append(win)
 
@@ -805,7 +848,7 @@ class QtMainWindow(QMainWindow):
     def open_entropy_plot(self) -> None:
         if not self.controller.records:
             return
-        dlg = QtEntropyPlotDialog(self.controller.records, parent=self)
+        dlg = QtEntropyPlotDialog(self.controller.records, preferences=self.preferences, parent=self)
         dlg.show()
         self._child_windows.append(dlg)
 
@@ -839,7 +882,7 @@ class QtMainWindow(QMainWindow):
         idx = max(0, min(self.controller.cursor_row, len(self.controller.records) - 1))
         from .sequence_print_window import QtSequencePrintExportWindow
 
-        dlg = QtSequencePrintExportWindow(self.controller.records[idx], parent=self)
+        dlg = QtSequencePrintExportWindow(self.controller.records[idx], preferences=self.preferences, parent=self)
         dlg.show()
         self._child_windows.append(dlg)
 

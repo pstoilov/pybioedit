@@ -28,15 +28,22 @@ from ..models import (
     build_linear_map_layout,
     filter_restriction_sites,
 )
-from .icons import get_qicon
+from ..config.preferences import UserPreferences, load_preferences
+from .icons import get_qicon, is_dark_ui_theme
 
 
 class _QtPlasmidMapCanvas(QWidget):
     """Vector QPainter renderer for CircularMapLayout and LinearMapLayout."""
 
-    def __init__(self, record: SequenceRecord, parent=None):
+    def __init__(
+        self,
+        record: SequenceRecord,
+        preferences: UserPreferences | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.record = record
+        self.preferences = preferences or load_preferences()
         self.map_mode: Literal["circular", "linear"] = (
             "circular" if record.is_circular else "linear"
         )
@@ -48,7 +55,17 @@ class _QtPlasmidMapCanvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         w, h = float(max(300, self.width())), float(max(240, self.height()))
-        painter.fillRect(0, 0, int(w), int(h), QColor("#ffffff"))
+        ui_theme = self.preferences.resolved_ui_theme()
+        is_dark = is_dark_ui_theme(self.preferences.ui_theme)
+        painter.fillRect(0, 0, int(w), int(h), QColor(ui_theme["canvas_bg"]))
+
+        backbone_col = QColor("#b0bec5" if is_dark else "#37474f")
+        title_col = QColor(ui_theme["name_fg"])
+        sub_col = QColor(ui_theme["ruler_fg"])
+        tick_col = QColor(ui_theme["ruler_fg"])
+        outline_col = QColor("#eceff1" if is_dark else "#212121")
+        enz_line_col = QColor("#ce93d8" if is_dark else "#8e24aa")
+        enz_text_col = QColor("#ea80fc" if is_dark else "#4a148c")
 
         sites = (
             filter_restriction_sites(self.record, cutter_mode=self.cutter_mode)
@@ -59,20 +76,20 @@ class _QtPlasmidMapCanvas(QWidget):
         if self.map_mode == "circular":
             layout = build_circular_map_layout(self.record, width=w, height=h, sites=sites)
             cx, cy, r_bb = layout.center_x, layout.center_y, layout.backbone_radius
-            painter.setPen(QPen(QColor("#37474f"), 2.2))
+            painter.setPen(QPen(backbone_col, 2.2))
             painter.drawEllipse(QPointF(cx, cy), r_bb, r_bb)
 
             title_font = QFont()
             title_font.setPointSize(12)
             title_font.setBold(True)
             painter.setFont(title_font)
-            painter.setPen(QColor("#111111"))
+            painter.setPen(title_col)
             painter.drawText(QRectF(cx - 120, cy - 22, 240, 22), Qt.AlignmentFlag.AlignCenter, layout.title)
 
             sub_font = QFont()
             sub_font.setPointSize(9)
             painter.setFont(sub_font)
-            painter.setPen(QColor("#546e7a"))
+            painter.setPen(sub_col)
             painter.drawText(
                 QRectF(cx - 120, cy + 2, 240, 20),
                 Qt.AlignmentFlag.AlignCenter,
@@ -83,7 +100,7 @@ class _QtPlasmidMapCanvas(QWidget):
             tick_font.setPointSize(8)
             painter.setFont(tick_font)
             for bp, rx0, ry0, rx1, ry1, deg in layout.ruler_ticks:
-                painter.setPen(QPen(QColor("#607d8b"), 1.0))
+                painter.setPen(QPen(tick_col, 1.0))
                 painter.drawLine(QPointF(rx0, ry0), QPointF(rx1, ry1))
                 tx, ty = _deg_to_xy(cx, cy, r_bb - 16.0, deg)
                 painter.drawText(QRectF(tx - 24, ty - 8, 48, 16), Qt.AlignmentFlag.AlignCenter, str(bp))
@@ -100,7 +117,7 @@ class _QtPlasmidMapCanvas(QWidget):
                     )
                     poly = QPolygonF([QPointF(pts[i], pts[i + 1]) for i in range(0, len(pts), 2)])
                     painter.setBrush(QColor(feat.color))
-                    painter.setPen(QPen(QColor("#212121"), 0.7))
+                    painter.setPen(QPen(outline_col, 0.7))
                     painter.drawPolygon(poly)
                 painter.setFont(feat_font)
                 painter.setPen(QColor(feat.color))
@@ -110,10 +127,10 @@ class _QtPlasmidMapCanvas(QWidget):
 
             painter.setFont(tick_font)
             for tk_item in layout.enzyme_ticks:
-                painter.setPen(QPen(QColor("#8e24aa"), 1.0))
+                painter.setPen(QPen(enz_line_col, 1.0))
                 painter.drawLine(QPointF(tk_item.x_inner, tk_item.y_inner), QPointF(tk_item.x_outer, tk_item.y_outer))
                 painter.drawLine(QPointF(tk_item.x_outer, tk_item.y_outer), QPointF(tk_item.label_x, tk_item.label_y))
-                painter.setPen(QColor("#4a148c"))
+                painter.setPen(enz_text_col)
                 align = Qt.AlignmentFlag.AlignLeft if tk_item.label_anchor == "w" else Qt.AlignmentFlag.AlignRight
                 rx = tk_item.label_x if tk_item.label_anchor == "w" else tk_item.label_x - 120
                 painter.drawText(QRectF(rx, tk_item.label_y - 8, 120, 16), align | Qt.AlignmentFlag.AlignVCenter, tk_item.label)
@@ -123,20 +140,20 @@ class _QtPlasmidMapCanvas(QWidget):
             title_font.setPointSize(12)
             title_font.setBold(True)
             painter.setFont(title_font)
-            painter.setPen(QColor("#111111"))
+            painter.setPen(title_col)
             painter.drawText(
                 QRectF(lin.x_start, 10, w - lin.x_start - 16, 24),
                 Qt.AlignmentFlag.AlignLeft,
                 f"{lin.title} ({lin.seq_length} bp, {self.record.topology})",
             )
-            painter.setPen(QPen(QColor("#37474f"), 2.5))
+            painter.setPen(QPen(backbone_col, 2.5))
             painter.drawLine(QPointF(lin.x_start, lin.backbone_y), QPointF(lin.x_end, lin.backbone_y))
 
             tick_font = QFont()
             tick_font.setPointSize(8)
             painter.setFont(tick_font)
             for bp, rx, ry0, ry1 in lin.ruler_ticks:
-                painter.setPen(QPen(QColor("#546e7a"), 1.0))
+                painter.setPen(QPen(tick_col, 1.0))
                 painter.drawLine(QPointF(rx, ry0), QPointF(rx, ry1))
                 painter.drawText(QRectF(rx - 28, ry1 + 2, 56, 16), Qt.AlignmentFlag.AlignCenter, str(bp))
 
@@ -149,7 +166,7 @@ class _QtPlasmidMapCanvas(QWidget):
                     )
                     poly = QPolygonF([QPointF(pts[i], pts[i + 1]) for i in range(0, len(pts), 2)])
                     painter.setBrush(QColor(box.color))
-                    painter.setPen(QPen(QColor("#212121"), 0.7))
+                    painter.setPen(QPen(outline_col, 0.7))
                     painter.drawPolygon(poly)
                 painter.setPen(QColor(box.color))
                 painter.drawText(
@@ -162,15 +179,30 @@ class _QtPlasmidMapCanvas(QWidget):
 class QtPlasmidMapWindow(QMainWindow):
     """PySide6 circular & linear plasmid/feature map viewer with SVG export."""
 
-    def __init__(self, record: SequenceRecord, parent=None):
+    def __init__(
+        self,
+        record: SequenceRecord,
+        preferences: UserPreferences | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.record = record
-        self.canvas = _QtPlasmidMapCanvas(record, parent=self)
+        self.preferences = preferences or load_preferences()
+        self._icon_actions: list[tuple[str, QAction]] = []
+        self.canvas = _QtPlasmidMapCanvas(record, preferences=self.preferences, parent=self)
         self.setCentralWidget(self.canvas)
 
         self._build_toolbar()
         self.setWindowTitle(f"PyBioEdit (Qt) — Plasmid Map: {record.name}")
         self.resize(920, 660)
+
+    def refresh_icons(self, preferences: UserPreferences | None = None) -> None:
+        if preferences is not None:
+            self.preferences = preferences
+            self.canvas.preferences = preferences
+        for key, act in self._icon_actions:
+            act.setIcon(get_qicon(key, theme_name=self.preferences.ui_theme))
+        self.canvas.update()
 
     def _build_toolbar(self) -> None:
         tb = QToolBar("Plasmid Map Toolbar", self)
@@ -194,8 +226,9 @@ class QtPlasmidMapWindow(QMainWindow):
         tb.addWidget(self.enz_chk)
 
         tb.addSeparator()
-        exp_act = QAction(get_qicon("file.export"), "Export SVG...", self)
+        exp_act = QAction(get_qicon("file.export", theme_name=self.preferences.ui_theme), "Export SVG...", self)
         exp_act.triggered.connect(self.export_svg)
+        self._icon_actions.append(("file.export", exp_act))
         tb.addAction(exp_act)
 
     def _on_mode_changed(self, mode: str) -> None:
