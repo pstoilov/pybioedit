@@ -7,7 +7,10 @@ import unittest
 from pybioedit.config.preferences import UserPreferences
 from pybioedit.models import SequenceRecord
 from pybioedit.tools import NcbiBlastOnlineTool, ToolJobResult, ToolJobSpec, parse_blast_xml_hits
-from test_phase3_blast_alignment_fetch import SAMPLE_BLAST_XML, SAMPLE_GB_1, SAMPLE_GB_2
+try:
+    from .test_phase3_blast_alignment_fetch import SAMPLE_BLAST_XML, SAMPLE_GB_1, SAMPLE_GB_2
+except ImportError:
+    from test_phase3_blast_alignment_fetch import SAMPLE_BLAST_XML, SAMPLE_GB_1, SAMPLE_GB_2
 
 
 class _MockInstantBlastPlugin(NcbiBlastOnlineTool):

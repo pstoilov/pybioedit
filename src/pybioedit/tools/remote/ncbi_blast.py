@@ -164,12 +164,37 @@ class NcbiBlastOnlineTool(BaseToolPlugin):
         if progress_cb is not None:
             progress_cb(f"Downloading XML alignments for RID={rid}...")
 
-        xml_qs = urlencode({"CMD": "Get", "FORMAT_TYPE": "XML", "RID": rid})
-        xml_resp = requester(f"{base_url}?{xml_qs}", None, 60.0)
-
-        ann_map, rows = parse_blast_xml_hits(
-            xml_resp, max_evalue=evalue, min_identity_pct=min_id
+        xml_qs = urlencode(
+            {
+                "CMD": "Get",
+                "FORMAT_OBJECT": "Alignment",
+                "FORMAT_TYPE": "XML",
+                "ALIGNMENTS": str(hitlist_size),
+                "DESCRIPTIONS": str(hitlist_size),
+                "RID": rid,
+            }
         )
+        xml_resp = ""
+        for _attempt in range(3):
+            xml_resp = requester(f"{base_url}?{xml_qs}", None, 60.0)
+            if "<BlastOutput" in xml_resp:
+                break
+            if cancel_event is not None and cancel_event.is_set():
+                raise ToolCancelledError("NCBI Online BLAST cancelled.")
+            time.sleep(min(2.0, poll_interval))
+
+        if "<BlastOutput" not in xml_resp:
+            if re.search(r"ThereAreHits\s*=\s*no", status_resp, flags=re.I):
+                ann_map, rows = {}, []
+            else:
+                raise RuntimeError(
+                    f"NCBI QBLAST RID={rid} did not return BLAST XML output. "
+                    "Try again or switch database (e.g. core_nt / nt)."
+                )
+        else:
+            ann_map, rows = parse_blast_xml_hits(
+                xml_resp, max_evalue=evalue, min_identity_pct=min_id
+            )
         total_hits = sum(len(v) for v in ann_map.values())
         return ToolJobResult(
             tool_id=self.tool_id,

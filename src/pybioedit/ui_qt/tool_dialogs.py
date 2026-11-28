@@ -145,7 +145,7 @@ class QtToolParameterDialog(QDialog):
             if tool_id == "ncbi_blast":
                 db_cb = QComboBox(self)
                 db_cb.setEditable(True)
-                db_cb.addItems(["nt", "nr", "refseq_rna", "refseq_select_rna", "core_nt"])
+                db_cb.addItems(["core_nt", "nt", "nr", "refseq_rna", "refseq_select_rna"])
                 self._fields["database"] = db_cb
                 form.addRow("Database:", db_cb)
             else:
