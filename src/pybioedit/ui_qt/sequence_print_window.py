@@ -245,10 +245,18 @@ class QtSequencePrintExportWindow(QMainWindow):
 
     BLOCK_SIZE = 10
 
-    def __init__(self, record: SequenceRecord, is_protein: bool = False, parent=None):
+    def __init__(
+        self,
+        record: SequenceRecord,
+        is_protein: bool = False,
+        preferences: UserPreferences | None = None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.record = record
         self.is_protein = bool(is_protein or record.is_toggled_protein)
+        self.preferences = preferences or load_preferences()
+        self._icon_actions: list[tuple[str, QAction]] = []
         self.hidden_indices: set[int] = set()
         self.view_zoom: float = 1.0
         self.size_scale: float = 1.0
@@ -260,7 +268,7 @@ class QtSequencePrintExportWindow(QMainWindow):
 
         self.scroll = QScrollArea(self)
         self.scroll.setWidgetResizable(False)
-        self.preview = _QtPrintPreviewCanvas(self.scroll)
+        self.preview = _QtPrintPreviewCanvas(preferences=self.preferences, parent=self.scroll)
         self.scroll.setWidget(self.preview)
         self.setCentralWidget(self.scroll)
 

@@ -3,6 +3,21 @@
 from .analysis import OrfResult, compute_consensus, compute_shannon_entropy, find_six_frame_orfs
 from .chromatogram import ChromatogramData
 from .contig import AssembledContig, ContigAssemblyConfig, ContigAssemblyResult, OverlapEdge
+from .restriction import (
+    BUILTIN_RESTRICTION_ENZYMES,
+    ENZYME_CATEGORY_LABELS,
+    DigestFragment,
+    EnzymeCategory,
+    EnzymeScanResult,
+    RestrictionEnzyme,
+    compute_digest_fragments,
+    deduplicate_enzymes,
+    enzyme_matches_category,
+    filter_enzymes_by_category,
+    get_enzyme_catalog,
+    scan_restriction_enzymes,
+    search_enzymes,
+)
 from .map_layout import (
     CircularMapLayout,
     LinearFeatureBox,
@@ -24,7 +39,20 @@ from .sequence import (
 )
 
 __all__ = [
+    "BUILTIN_RESTRICTION_ENZYMES",
     "COMMON_RESTRICTION_ENZYMES",
+    "DigestFragment",
+    "ENZYME_CATEGORY_LABELS",
+    "EnzymeCategory",
+    "EnzymeScanResult",
+    "RestrictionEnzyme",
+    "compute_digest_fragments",
+    "deduplicate_enzymes",
+    "enzyme_matches_category",
+    "filter_enzymes_by_category",
+    "get_enzyme_catalog",
+    "scan_restriction_enzymes",
+    "search_enzymes",
     "AssembledContig",
     "ChromatogramData",
     "ContigAssemblyConfig",

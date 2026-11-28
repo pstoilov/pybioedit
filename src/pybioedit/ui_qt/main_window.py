@@ -902,6 +902,7 @@ class QtMainWindow(QMainWindow):
         dlg = QtPrimer3Dialog(
             records=self.controller.records,
             default_record_index=self.controller.cursor_row,
+            preferences=self.preferences,
             parent=self,
         )
         if dlg.exec() != QtPrimer3Dialog.DialogCode.Accepted or dlg.result_spec is None:

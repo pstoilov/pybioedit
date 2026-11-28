@@ -343,7 +343,10 @@ class QtPrimer3MainTab(QWidget):
         # 1. Read-Only Sequence Selector
         self.seq_grp = QGroupBox(self._seq_box_title(record), self)
         seq_lay = QVBoxLayout(self.seq_grp)
-        self.selector = _QtReadOnlySequenceSelector(record, self.seq_grp)
+        self.selector = _QtReadOnlySequenceSelector(
+            record, preferences=self.preferences, parent=self.seq_grp
+        )
+        self.seq_canvas = self.selector
         seq_lay.addWidget(self.selector)
         root.addWidget(self.seq_grp, stretch=1)
 
@@ -507,11 +510,13 @@ class QtPrimer3Dialog(QDialog):
         records: list[SequenceRecord],
         default_record_index: int = 0,
         base_config: Primer3Config | None = None,
+        preferences: UserPreferences | None = None,
         parent=None,
     ):
         super().__init__(parent)
         self.records = records
         self.base_cfg = base_config.clone() if base_config is not None else Primer3Config()
+        self.preferences = preferences or load_preferences()
         self.result_spec: ToolJobSpec | None = None
         self._field_widgets: dict[str, tuple[QLineEdit, type]] = {}
 
@@ -538,7 +543,9 @@ class QtPrimer3Dialog(QDialog):
         root.addWidget(self.tabs, stretch=1)
 
         init_rec = records[init_idx] if records else SequenceRecord.from_str("Empty", "")
-        self.main_tab = QtPrimer3MainTab(init_rec, self.base_cfg, parent=self.tabs)
+        self.main_tab = QtPrimer3MainTab(
+            init_rec, self.base_cfg, preferences=self.preferences, parent=self.tabs
+        )
         self.tabs.addTab(self.main_tab, "Main")
 
         self._build_param_tab("General Settings", self._general_rows(self.base_cfg))
