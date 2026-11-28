@@ -39,6 +39,8 @@ jobs:
 
       - name: Run unit tests (Linux)
         if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: xvfb-run -a pytest -v
 
       - name: Run unit tests (Windows)
@@ -78,6 +80,8 @@ jobs:
           .venv/bin/pip install -e ".[dev,qt]" pyinstaller
 
       - name: Run unit tests (openSUSE Leap)
+        env:
+            QT_QPA_PLATFORM: offscreen
         run: xvfb-run -a .venv/bin/pytest -v
 
       - name: Build standalone executable (openSUSE Leap)
