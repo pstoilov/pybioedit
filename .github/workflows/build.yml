@@ -87,8 +87,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: PyBioEdit-openSUSE-Leap
-<<<<<<< HEAD
           path: dist/
-=======
-          path: dist/
->>>>>>> 7db3849c6fc79e8884980f545c2f289e9836fb5e
