@@ -507,7 +507,7 @@ def parse_snapgene_bytes(raw: bytes, fallback_name: str = "SnapGene_Construct") 
                     for q_el in feat_el.findall("./Q"):
                         q_name = q_el.attrib.get("name", "")
                         val_el = q_el.find("./V")
-                        q_val = val_el.attrib.get("text", "") if val_el is not None else ""
+                        q_val = (val_el.attrib.get("text") or val_el.attrib.get("int") or "") if val_el is not None else ""
                         if q_name:
                             quals.setdefault(q_name, []).append(q_val)
                             if q_name == "note" and q_val:

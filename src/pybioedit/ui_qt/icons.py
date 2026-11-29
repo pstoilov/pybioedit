@@ -85,7 +85,65 @@ def apply_qt_theme_palette(app: Any, theme_name: str | None) -> None:
     if app is None:
         return
 
+    dark_qss = """
+        QMenuBar {
+            background-color: #25262a;
+            color: #eceff1;
+        }
+        QMenuBar::item {
+            background-color: transparent;
+            color: #eceff1;
+            padding: 4px 8px;
+        }
+        QMenuBar::item:selected, QMenuBar::item:pressed {
+            background-color: #1976d2;
+            color: #ffffff;
+        }
+        QMenuBar::item:disabled {
+            color: #78909c;
+        }
+        QMenu {
+            background-color: #25262a;
+            color: #eceff1;
+            border: 1px solid #3c3f46;
+        }
+        QMenu::item {
+            background-color: transparent;
+            color: #eceff1;
+            padding: 5px 24px 5px 12px;
+        }
+        QMenu::item:selected {
+            background-color: #1976d2;
+            color: #ffffff;
+        }
+        QMenu::item:disabled {
+            color: #78909c;
+        }
+        QMenu::separator {
+            height: 1px;
+            background: #3c3f46;
+            margin: 4px 8px;
+        }
+        QToolBar {
+            background-color: #25262a;
+            color: #eceff1;
+            border-bottom: 1px solid #3c3f46;
+        }
+        QToolButton {
+            color: #eceff1;
+        }
+        QToolTip {
+            background-color: #2c2f36;
+            color: #eceff1;
+            border: 1px solid #546e7a;
+        }
+    """
+
     if theme_name and "dark" in theme_name.lower():
+        try:
+            app.setStyle("Fusion")
+        except Exception:
+            pass
         pal = QPalette()
         pal.setColor(QPalette.ColorRole.Window, QColor("#25262a"))
         pal.setColor(QPalette.ColorRole.WindowText, QColor("#eceff1"))
@@ -99,10 +157,18 @@ def apply_qt_theme_palette(app: Any, theme_name: str | None) -> None:
         pal.setColor(QPalette.ColorRole.BrightText, QColor("#ff8a80"))
         pal.setColor(QPalette.ColorRole.Highlight, QColor("#1976d2"))
         pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+        pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, QColor("#78909c"))
+        pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor("#78909c"))
+        pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor("#78909c"))
         app.setPalette(pal)
-    else:
-        # Restore the style's standard palette (respects OS light/dark default)
         try:
+            app.setStyleSheet(dark_qss)
+        except Exception:
+            pass
+    else:
+        # Restore the style's standard palette and clear dark stylesheet
+        try:
+            app.setStyleSheet("")
             app.setPalette(app.style().standardPalette())
         except Exception:
             pass

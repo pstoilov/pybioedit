@@ -13,7 +13,7 @@ from xml.sax.saxutils import escape as xml_escape
 import zlib
 
 from ..constants import AA_COLORS, NUC_COLORS
-from ..models import SequenceAnnotation, SequenceRecord
+from ..models import SequenceAnnotation, SequenceRecord, compute_annotated_translations
 
 PagePresetName = Literal["US Letter", "A4", "Legal", "A3", "Custom"]
 OrientationType = Literal["portrait", "landscape"]
@@ -119,6 +119,7 @@ class SequenceGraphicOptions:
     hidden_annotation_indices: set[int] = field(default_factory=set)
     is_protein: bool = False
     show_header: bool = True
+    show_annotated_translations: bool = False
 
     def scaled_metrics(self) -> dict[str, float]:
         s = max(0.5, min(2.5, float(self.size_scale)))
@@ -162,6 +163,19 @@ def _contrast_text_hex(bg_hex: str) -> str:
     r, g, b = _hex_to_rgb_int(bg_hex)
     lum = 0.299 * r + 0.587 * g + 0.114 * b
     return "#111111" if lum > 168 else "#ffffff"
+
+
+def _readable_on_white_hex(hex_color: str) -> str:
+    """Darken overly light/pastel feature colors (like SnapGene #ccffcc) so text is legible on white."""
+    r, g, b = _hex_to_rgb_int(hex_color)
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    if lum <= 150:
+        return _normalize_hex(hex_color)
+    scale = 120.0 / max(1.0, lum)
+    nr = max(0, min(255, int(round(r * scale))))
+    ng = max(0, min(255, int(round(g * scale))))
+    nb = max(0, min(255, int(round(b * scale))))
+    return f"#{nr:02x}{ng:02x}{nb:02x}"
 
 
 def _visible_annotations(
@@ -296,6 +310,11 @@ def _build_sequence_scene(
     content_w = coord_col_w + grid_span_w + coord_col_w
 
     vis_anns = _visible_annotations(record, opts.hidden_annotation_indices)
+    ann_trans_tracks = (
+        compute_annotated_translations(record, hidden_indices=opts.hidden_annotation_indices)
+        if (opts.show_annotated_translations and not opts.is_protein)
+        else []
+    )
     palette = AA_COLORS if (opts.is_protein or record.is_toggled_protein) else NUC_COLORS
     total_lines = max(1, (n + rpl - 1) // rpl)
 
@@ -455,7 +474,31 @@ def _build_sequence_scene(
                 (back_x, base_y, str(line_end_1), coord_fsz, "#37474f", "start", True)
             )
 
-        cur_y = seq_y1 + line_bottom_pad
+        cur_y = seq_y1
+        if ann_trans_tracks and line_count > 0:
+            tr_h = max(11.0, seq_h * 0.72)
+            tr_fsz = max(6.5, font_sz * 0.82)
+            line_end_0 = line_start_0 + line_count
+            for tr in ann_trans_tracks:
+                if not any(line_start_0 <= p < line_end_0 for p in tr.aa_by_pos):
+                    continue
+                tr_y0 = cur_y + 2.0
+                tr_base_y = tr_y0 + tr_h * 0.78
+                tr_col = _readable_on_white_hex(_normalize_hex(tr.color, "#1565c0"))
+                short_lbl = tr.label[:10] + ("…" if len(tr.label) > 10 else "")
+                scene.texts.append(
+                    (coord_col_w - 5.0, tr_base_y, short_lbl, max(6.0, coord_fsz * 0.85), tr_col, "end", True)
+                )
+                for off in range(line_count):
+                    aa = tr.aa_by_pos.get(line_start_0 + off)
+                    if aa is not None:
+                        x0 = base_x(off)
+                        aa_col = "#c62828" if aa == "*" else tr_col
+                        scene.texts.append(
+                            (x0 + char_w / 2.0, tr_base_y, aa, tr_fsz, aa_col, "middle", True)
+                        )
+                cur_y = tr_y0 + tr_h
+        cur_y += line_bottom_pad
 
     scene.height = max(80.0, cur_y + 8.0)
     return scene

@@ -368,3 +368,53 @@ class AlignmentController:
         self.cursor_row = dst_row
         self.selected_rows = {dst_row}
         return True
+
+    def find_motif(
+        self,
+        motif: str,
+        start_row: int | None = None,
+        start_col: int | None = None,
+    ) -> tuple[int, int, int] | None:
+        """Search for `motif` (case-insensitive, gap-tolerant) across alignment rows.
+
+        Starts after `(start_row, start_col)` and wraps around. Returns
+        `(row_idx, col_start, col_end)` in 0-based inclusive alignment coordinates.
+        """
+        q = "".join(ch for ch in (motif or "").upper() if not ch.isspace() and ch not in ("-", "."))
+        if not q or not self.records:
+            return None
+
+        n_rows = len(self.records)
+        r0 = self.cursor_row if start_row is None else max(0, min(n_rows - 1, int(start_row)))
+        c0 = (self.cursor_col + 1) if start_col is None else max(0, int(start_col))
+
+        row_order = list(range(r0, n_rows)) + list(range(0, r0 + 1))
+        for step_idx, r_idx in enumerate(row_order):
+            seq = self.records[r_idx].seq
+            ungapped_chars: list[str] = []
+            col_map: list[int] = []
+            for col_i, ch in enumerate(seq):
+                if ch not in ("-", ".", " "):
+                    ungapped_chars.append(ch.upper())
+                    col_map.append(col_i)
+            ungapped = "".join(ungapped_chars)
+            if len(ungapped) < len(q):
+                continue
+
+            min_col = c0 if step_idx == 0 else 0
+            max_col = c0 - 1 if (step_idx == len(row_order) - 1 and step_idx > 0) else len(seq)
+            search_from = 0
+            while True:
+                hit = ungapped.find(q, search_from)
+                if hit < 0:
+                    break
+                c_start = col_map[hit]
+                c_end = col_map[hit + len(q) - 1]
+                if c_start >= min_col and c_start <= max_col:
+                    self.cursor_row = r_idx
+                    self.cursor_col = c_start
+                    self.selected_rows = {r_idx}
+                    self.block_selection = (r_idx, r_idx, c_start, c_end)
+                    return (r_idx, c_start, c_end)
+                search_from = hit + 1
+        return None

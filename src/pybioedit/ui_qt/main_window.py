@@ -159,6 +159,7 @@ class QtMainWindow(QMainWindow):
         self.canvas.edit_mode_changed.connect(self._sync_edit_mode_combo)
 
         self._actions: dict[str, QAction] = {}
+        self._last_find_query: str = ''
         self._build_actions()
         self._build_menus()
         self._build_toolbar()
@@ -194,11 +195,19 @@ class QtMainWindow(QMainWindow):
         self._make_action("edit.undo", "Undo", self.undo, "edit.undo")
         self._make_action("edit.redo", "Redo", self.redo, "edit.redo")
         self._make_action("edit.cut", "Cut Fragment", self.cut_fragment, "edit.cut_fragment")
-        self._make_action("edit.copy", "Copy Selected Sequence(s)", self.copy_selected, "edit.copy_sequences")
-        self._make_action("edit.paste", "Paste", self.paste_clipboard, "edit.paste_sequences")
+        self._make_action("edit.copy_frag", "Copy Fragment", self.copy_fragment, "edit.copy_fragment")
+        self._make_action("edit.paste_frag", "Paste Fragment", self.paste_fragment_clipboard, "edit.paste_fragment")
+        self._make_action("edit.cut_seq", "Cut Entire Sequence(s)", self.cut_selected_sequences, "edit.cut_sequences")
+        self._make_action("edit.copy", "Copy Entire Sequence(s)", self.copy_selected, "edit.copy_sequences")
+        self._make_action("edit.paste", "Paste Entire Sequence(s)", self.paste_sequences_clipboard, "edit.paste_sequences")
+        self._make_action("edit.find", "Find...", self.find_motif, "edit.find")
         self._make_action("edit.delete", "Delete Selected Sequence(s)", self.delete_selected_sequences, "edit.delete_sequences")
         self._make_action("edit.lock", "Toggle Lock Selected", self.toggle_lock_selected, "edit.toggle_lock")
         self._make_action("app.preferences", "Preferences...", self.open_preferences, "edit.preferences")
+
+        self._make_action("seq.revcomp", "Reverse Complement (Selected)", lambda: self.transform_selected("revcomp"), "seq.revcomp_selected")
+        self._make_action("seq.reverse", "Reverse (Selected)", lambda: self.transform_selected("reverse"), "seq.reverse_selected")
+        self._make_action("seq.toggle_trans", "Toggle Translation (Selected)", self.toggle_selected_translation, "seq.toggle_translation")
 
         self._make_action("seq.edit", "Edit Selected Sequence...", self.open_sequence_editor, "seq.edit_sequence")
         self._make_action("seq.map", "Plasmid / Feature Map...", self.open_plasmid_map, "seq.plasmid_map")
@@ -233,10 +242,19 @@ class QtMainWindow(QMainWindow):
         edit_m.addAction(self._actions["edit.redo"])
         edit_m.addSeparator()
         edit_m.addAction(self._actions["edit.cut"])
-        edit_m.addAction("Copy Fragment", self.copy_fragment)
+        edit_m.addAction(self._actions["edit.copy_frag"])
+        edit_m.addAction(self._actions["edit.paste_frag"])
+        edit_m.addSeparator()
+        edit_m.addAction(self._actions["edit.cut_seq"])
         edit_m.addAction(self._actions["edit.copy"])
         edit_m.addAction(self._actions["edit.paste"])
+        edit_m.addSeparator()
+        edit_m.addAction(self._actions["edit.find"])
         edit_m.addAction("Select All Sequences", self.select_all_sequences)
+        act_sel_beg = edit_m.addAction("Select to Beginning", self.canvas.select_to_beginning)
+        act_sel_beg.setShortcut(QKeySequence("Ctrl+Home"))
+        act_sel_end = edit_m.addAction("Select to End", self.canvas.select_to_end)
+        act_sel_end.setShortcut(QKeySequence("Ctrl+End"))
         edit_m.addSeparator()
         edit_m.addAction("Insert Gap at Cursor", self.insert_gap_at_cursor)
         edit_m.addAction("Strip All-Gap Columns", self.strip_all_gap_columns)
@@ -258,14 +276,14 @@ class QtMainWindow(QMainWindow):
         seq_m.addAction("Set Selected as Reference Row", self.set_selected_as_reference)
         seq_m.addAction("Set Consensus as Reference Row", self.set_consensus_as_reference)
         seq_m.addSeparator()
-        seq_m.addAction("Reverse Complement (Selected)", lambda: self.transform_selected("revcomp"))
+        seq_m.addAction(self._actions["seq.revcomp"])
         seq_m.addAction("Reverse Complement (All)", self.reverse_complement_all)
         seq_m.addAction("Complement (Selected)", lambda: self.transform_selected("complement"))
-        seq_m.addAction("Reverse (Selected)", lambda: self.transform_selected("reverse"))
+        seq_m.addAction(self._actions["seq.reverse"])
         seq_m.addAction("DNA -> RNA (T to U)", lambda: self.dna_rna_convert(to_rna=True))
         seq_m.addAction("RNA -> DNA (U to T)", lambda: self.dna_rna_convert(to_rna=False))
         seq_m.addSeparator()
-        seq_m.addAction("Toggle Translation (Selected)", self.toggle_selected_translation)
+        seq_m.addAction(self._actions["seq.toggle_trans"])
         seq_m.addAction("Translate Alignment (Frame 1)", lambda: self.translate_alignment(0))
         seq_m.addAction("Translate Alignment (Frame 2)", lambda: self.translate_alignment(1))
         seq_m.addAction("Translate Alignment (Frame 3)", lambda: self.translate_alignment(2))
@@ -558,17 +576,65 @@ class QtMainWindow(QMainWindow):
             QApplication.clipboard().setText(fasta)
             self.statusBar().showMessage("Copied selected sequence(s) to clipboard")
 
+    def cut_selected_sequences(self) -> None:
+        fasta = self.controller.copy_selected_fasta()
+        if not fasta:
+            return
+        QApplication.clipboard().setText(fasta)
+        removed = self.controller.delete_selected_sequences()
+        if removed:
+            self._refresh_canvas()
+            self.statusBar().showMessage(f"Cut {removed} sequence(s) to clipboard")
+        else:
+            self.statusBar().showMessage("Copied selected sequence(s) (locked rows were not deleted)")
+
+    def paste_fragment_clipboard(self) -> None:
+        raw = QApplication.clipboard().text()
+        if not raw:
+            return
+        if self.controller.paste_fragment_text(raw, overwrite=(self.canvas.edit_mode == "overwrite")):
+            self._refresh_canvas()
+            self.statusBar().showMessage("Pasted fragment at cursor")
+
+    def paste_sequences_clipboard(self) -> None:
+        raw = QApplication.clipboard().text()
+        if not raw:
+            return
+        added = self.controller.paste_fasta_records(raw)
+        if added:
+            self._refresh_canvas()
+            self.statusBar().showMessage(f"Pasted {added} sequence(s)")
+
     def paste_clipboard(self) -> None:
         raw = QApplication.clipboard().text()
         if not raw:
             return
         if raw.lstrip().startswith(">"):
-            added = self.controller.paste_fasta_records(raw)
-            if added:
-                self.statusBar().showMessage(f"Pasted {added} sequence(s)")
+            self.paste_sequences_clipboard()
         else:
-            self.controller.paste_fragment_text(raw, overwrite=(self.canvas.edit_mode == "overwrite"))
-        self._refresh_canvas()
+            self.paste_fragment_clipboard()
+
+    def find_motif(self, query: str | None = None) -> tuple[int, int, int] | None:
+        if not self.controller.records:
+            return None
+        if query is None:
+            motif, ok = QInputDialog.getText(
+                self, "Find Motif in Alignment", "Motif (gaps ignored):", text=self._last_find_query
+            )
+            if not ok or not motif.strip():
+                return None
+            query = motif.strip()
+        self._last_find_query = query
+        hit = self.controller.find_motif(query)
+        if hit is None:
+            self.statusBar().showMessage(f"Motif '{query}' not found in alignment")
+            return None
+        row, c0, c1 = hit
+        self.canvas.ensure_cell_visible(row, c0)
+        self.canvas.viewport().update()
+        rec_name = self.controller.records[row].name
+        self.statusBar().showMessage(f"Found '{query}' in {rec_name} at columns {c0 + 1}..{c1 + 1}")
+        return hit
 
     def select_all_sequences(self) -> None:
         self.controller.select_all_sequences()

@@ -347,6 +347,12 @@ class QtSequencePrintExportWindow(QMainWindow):
         self.multipage_chk.toggled.connect(lambda _c: self.redraw())
         tb.addWidget(self.multipage_chk)
 
+        self.ann_trans_chk = QCheckBox("Translate CDS/ORF", tb)
+        self.ann_trans_chk.setChecked(False)
+        self.ann_trans_chk.setEnabled(not self.is_protein)
+        self.ann_trans_chk.toggled.connect(lambda _c: self.redraw())
+        tb.addWidget(self.ann_trans_chk)
+
     def refresh_icons(self, preferences: UserPreferences | None = None) -> None:
         if preferences is not None:
             self.preferences = preferences
@@ -423,6 +429,7 @@ class QtSequencePrintExportWindow(QMainWindow):
             hidden_annotation_indices=set(self.hidden_indices),
             is_protein=self.is_protein,
             show_header=True,
+            show_annotated_translations=bool(self.ann_trans_chk.isChecked()),
         )
 
     def redraw(self) -> None:

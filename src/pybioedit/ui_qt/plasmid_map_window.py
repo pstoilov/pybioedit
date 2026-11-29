@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPen, QPolygonF, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -210,7 +211,27 @@ class _QtPlasmidMapCanvas(QWidget):
         self.visible_feature_indices: set[int] | None = None
         self.sites: list[RestrictionSite] = []
         self.highlighted_ann_index: int | None = None
-        self.setMinimumSize(480, 320)
+        self.zoom_factor: float = 1.0
+        self._base_w: int = 920
+        self._base_h: int = 560
+        self.setMinimumSize(self._base_w, self._base_h)
+
+    def set_zoom(self, factor: float) -> None:
+        self.zoom_factor = max(0.5, min(4.0, round(float(factor), 2)))
+        new_w = max(480, int(round(self._base_w * self.zoom_factor)))
+        new_h = max(320, int(round(self._base_h * self.zoom_factor)))
+        self.setMinimumSize(new_w, new_h)
+        self.resize(new_w, new_h)
+        self.update()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y()
+            if delta:
+                self.set_zoom(self.zoom_factor + (0.2 if delta > 0 else -0.2))
+                event.accept()
+                return
+        super().wheelEvent(event)
 
     def paintEvent(self, _event) -> None:
         painter = QPainter(self)
@@ -484,8 +505,11 @@ class QtPlasmidMapWindow(QMainWindow):
         self.splitter = QSplitter(Qt.Orientation.Vertical, self)
         self.setCentralWidget(self.splitter)
 
-        self.canvas = _QtPlasmidMapCanvas(record, preferences=self.preferences, parent=self.splitter)
-        self.splitter.addWidget(self.canvas)
+        self.map_scroll = QScrollArea(self.splitter)
+        self.map_scroll.setWidgetResizable(False)
+        self.canvas = _QtPlasmidMapCanvas(record, preferences=self.preferences, parent=self.map_scroll)
+        self.map_scroll.setWidget(self.canvas)
+        self.splitter.addWidget(self.map_scroll)
 
         self.bottom_tabs = QTabWidget(self.splitter)
         self._build_bottom_tables()
@@ -581,6 +605,30 @@ class QtPlasmidMapWindow(QMainWindow):
         self.show_table_chk.setChecked(True)
         self.show_table_chk.toggled.connect(self._on_show_table_toggled)
         tb.addWidget(self.show_table_chk)
+
+        tb.addSeparator()
+        zi_act = QAction(
+            get_qicon("view.zoom_in", theme_name=self.preferences.ui_theme),
+            "Zoom In",
+            self,
+        )
+        zi_act.triggered.connect(lambda: self.adjust_zoom(0.25))
+        self._icon_actions.append(("view.zoom_in", zi_act))
+        tb.addAction(zi_act)
+
+        zo_act = QAction(
+            get_qicon("view.zoom_out", theme_name=self.preferences.ui_theme),
+            "Zoom Out",
+            self,
+        )
+        zo_act.triggered.connect(lambda: self.adjust_zoom(-0.25))
+        self._icon_actions.append(("view.zoom_out", zo_act))
+        tb.addAction(zo_act)
+
+        zr_act = QAction("100%", self)
+        zr_act.setToolTip("Reset Map Zoom to 100%")
+        zr_act.triggered.connect(lambda: self.set_zoom(1.0))
+        tb.addAction(zr_act)
 
         tb.addSeparator()
         exp_act = QAction(
@@ -736,6 +784,13 @@ class QtPlasmidMapWindow(QMainWindow):
             newly_added = self.selected_enzymes - prev_selected
             self.map_visible_enzymes = (self.map_visible_enzymes & self.selected_enzymes) | newly_added
             self._apply_selections()
+
+    def adjust_zoom(self, delta: float) -> None:
+        self.set_zoom(self.canvas.zoom_factor + delta)
+
+    def set_zoom(self, factor: float) -> None:
+        self.canvas.set_zoom(factor)
+        self.statusBar().showMessage(f'Map zoom: {int(round(self.canvas.zoom_factor * 100))}%')
 
     def _on_mode_changed(self, mode: str) -> None:
         self.canvas.map_mode = "circular" if mode == "circular" else "linear"

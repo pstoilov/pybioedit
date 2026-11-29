@@ -1,6 +1,13 @@
 """Unified re-exports for PyBioEdit core data models."""
 
-from .analysis import OrfResult, compute_consensus, compute_shannon_entropy, find_six_frame_orfs
+from .analysis import (
+    AnnotatedTranslationTrack,
+    OrfResult,
+    compute_annotated_translations,
+    compute_consensus,
+    compute_shannon_entropy,
+    find_six_frame_orfs,
+)
 from .chromatogram import ChromatogramData
 from .contig import AssembledContig, ContigAssemblyConfig, ContigAssemblyResult, OverlapEdge
 from .restriction import (
@@ -64,7 +71,9 @@ __all__ = [
     "MapEnzymeTick",
     "MapFeatureArc",
     "MoleculeType",
+    "AnnotatedTranslationTrack",
     "OrfResult",
+    "compute_annotated_translations",
     "RestrictionSite",
     "SequenceAnnotation",
     "SequenceRecord",

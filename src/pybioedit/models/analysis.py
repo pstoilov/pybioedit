@@ -221,3 +221,117 @@ def find_six_frame_orfs(
 
     results.sort(key=lambda r: (-r.nt_length, r.frame_label, r.start_pos))
     return results
+
+
+@dataclass
+class AnnotatedTranslationTrack:
+    """Amino acid translation mapped onto 0-based nucleotide positions for an annotated CDS/ORF."""
+
+    ann_index: int
+    label: str
+    color: str
+    strand: str
+    aa_by_pos: dict[int, str]
+    start_0: int
+    end_0: int
+
+
+def compute_annotated_translations(
+    record: SequenceRecord,
+    hidden_indices: set[int] | None = None,
+) -> list[AnnotatedTranslationTrack]:
+    """Compute amino acid translation tracks for annotated CDS / ORF features on a nucleic sequence.
+
+    Each translated amino acid is placed at the 0-based index of the middle nucleotide
+    of its codon (handling multi-exon spliced coordinates and reverse-strand complements).
+    """
+    if record.is_toggled_protein:
+        return []
+    seq_chars = [ch.upper() for ch in record.seq]
+    n = len(seq_chars)
+    if n < 3 or not record.annotations:
+        return []
+
+    hidden = hidden_indices or set()
+    tracks: list[AnnotatedTranslationTrack] = []
+    coding_cats = {
+        "cds",
+        "orf",
+        "coding",
+        "coding_sequence",
+        "mat_peptide",
+        "sig_peptide",
+        "propeptide",
+        "transit_peptide",
+    }
+
+    for idx, ann in enumerate(record.annotations):
+        if idx in hidden:
+            continue
+        cat = (ann.category or "").strip().lower()
+        quals = getattr(ann, "qualifiers", None) or {}
+        has_trans_qual = any(k.lower() == "translation" for k in quals)
+        if not (
+            cat in coding_cats
+            or "cds" in cat
+            or "orf" in cat
+            or has_trans_qual
+        ):
+            continue
+        segs = ann.resolved_segments(n)
+        if not segs:
+            continue
+        strand = "-" if ann.strand == "-" else "+"
+
+        # Build ordered 0-based nucleotide positions (skipping gaps)
+        if strand == "-":
+            raw_positions = [
+                p
+                for s_1, e_1 in reversed(segs)
+                for p in range(min(n - 1, e_1 - 1), max(0, s_1 - 1) - 1, -1)
+            ]
+        else:
+            raw_positions = [
+                p
+                for s_1, e_1 in segs
+                for p in range(max(0, s_1 - 1), min(n, e_1))
+            ]
+
+        exon_positions = [p for p in raw_positions if seq_chars[p] not in ("-", ".", " ")]
+        codon_start_offset = 0
+        cs_vals = quals.get("codon_start") or quals.get("CODON_START")
+        if cs_vals:
+            try:
+                cs_int = int(str(cs_vals[0]).strip())
+                if cs_int in (1, 2, 3):
+                    codon_start_offset = cs_int - 1
+            except ValueError:
+                pass
+        if codon_start_offset > 0:
+            exon_positions = exon_positions[codon_start_offset:]
+        if len(exon_positions) < 3:
+            continue
+
+        aa_by_pos: dict[int, str] = {}
+        for k in range(0, len(exon_positions) - 2, 3):
+            p0, p1, p2 = exon_positions[k], exon_positions[k + 1], exon_positions[k + 2]
+            codon = seq_chars[p0] + seq_chars[p1] + seq_chars[p2]
+            if strand == "-":
+                codon = codon.translate(COMPLEMENT_MAP)
+            codon = codon.replace("U", "T")
+            aa = CODON_TABLE.get(codon, "X")
+            aa_by_pos[p1] = aa
+
+        if aa_by_pos:
+            tracks.append(
+                AnnotatedTranslationTrack(
+                    ann_index=idx,
+                    label=ann.label or ann.name or f"{ann.category}_{idx + 1}",
+                    color=ann.color or "#1565c0",
+                    strand=strand,
+                    aa_by_pos=aa_by_pos,
+                    start_0=min(aa_by_pos.keys()),
+                    end_0=max(aa_by_pos.keys()),
+                )
+            )
+    return tracks

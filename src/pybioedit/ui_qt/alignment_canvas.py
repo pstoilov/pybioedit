@@ -56,6 +56,41 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         self.viewport().setMouseTracking(True)
         self._sync_scrollbars()
 
+    def ensure_cell_visible(self, row: int, col: int) -> None:
+        hbar = self.horizontalScrollBar()
+        vbar = self.verticalScrollBar()
+        vis_c = max(1, hbar.pageStep())
+        vis_r = max(1, vbar.pageStep())
+        if col < hbar.value() or col >= hbar.value() + vis_c:
+            hbar.setValue(max(0, col - vis_c // 4))
+        if row < vbar.value() or row >= vbar.value() + vis_r:
+            vbar.setValue(max(0, row - vis_r // 4))
+
+    def select_to_beginning(self) -> None:
+        if not self.controller.records:
+            return
+        rows = sorted(self.controller.selected_rows) if self.controller.selected_rows else [self.controller.cursor_row]
+        r0, r1 = rows[0], rows[-1]
+        cur_c = max(0, min(max(0, self.controller.max_cols - 1), self.controller.cursor_col))
+        self.controller.block_selection = (r0, r1, 0, cur_c)
+        self.controller.cursor_col = 0
+        self.ensure_cell_visible(self.controller.cursor_row, 0)
+        self.status_changed.emit(f'Selected columns 1..{cur_c + 1}')
+        self.viewport().update()
+
+    def select_to_end(self) -> None:
+        if not self.controller.records:
+            return
+        max_c = max(0, self.controller.max_cols - 1)
+        rows = sorted(self.controller.selected_rows) if self.controller.selected_rows else [self.controller.cursor_row]
+        r0, r1 = rows[0], rows[-1]
+        cur_c = max(0, min(max_c, self.controller.cursor_col))
+        self.controller.block_selection = (r0, r1, cur_c, max_c)
+        self.controller.cursor_col = max_c
+        self.ensure_cell_visible(self.controller.cursor_row, max_c)
+        self.status_changed.emit(f'Selected columns {cur_c + 1}..{max_c + 1}')
+        self.viewport().update()
+
     def set_edit_mode(self, mode: str) -> None:
         norm = "overwrite" if str(mode).strip().lower() == "overwrite" else "insert"
         if self.edit_mode != norm:
@@ -447,7 +482,15 @@ class QtAlignmentCanvas(QAbstractScrollArea):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
-        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        mods = event.modifiers()
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        if ctrl and key == Qt.Key.Key_Home:
+            self.select_to_beginning()
+            return
+        if ctrl and key == Qt.Key.Key_End:
+            self.select_to_end()
+            return
         if key == Qt.Key.Key_Left:
             if shift:
                 self.controller.extend_block_selection(0, -1)

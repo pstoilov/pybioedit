@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QMouseEvent, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QKeyEvent, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QAbstractItemView,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QListWidget,
     QMessageBox,
     QPushButton,
@@ -55,7 +56,9 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
         self._included: list[tuple[int, int]] = []
         self._sel_anchor: int | None = None
         self._sel_range: tuple[int, int] | None = None  # 0-based inclusive
+        self._cursor_idx: int = 0
         self._dragging = False
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.lane_h: float = 13.0
         self.lane_gap: float = 2.0
         self._line_rects: list[tuple[float, float, int, int]] = []
@@ -300,11 +303,51 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
                 return
         super().mouseDoubleClickEvent(event)
 
+    def select_to_beginning(self) -> None:
+        n = len(self._seq_str)
+        if n == 0:
+            return
+        cur = max(0, min(n - 1, self._cursor_idx))
+        self._sel_anchor = cur
+        self._sel_range = (0, cur)
+        self._cursor_idx = 0
+        self.viewport().update()
+
+    def select_to_end(self) -> None:
+        n = len(self._seq_str)
+        if n == 0:
+            return
+        cur = max(0, min(n - 1, self._cursor_idx))
+        self._sel_anchor = cur
+        self._sel_range = (cur, n - 1)
+        self._cursor_idx = n - 1
+        self.viewport().update()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if ctrl and event.key() == Qt.Key.Key_Home:
+            self.select_to_beginning()
+            return
+        if ctrl and event.key() == Qt.Key.Key_End:
+            self.select_to_end()
+            return
+        super().keyPressEvent(event)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        self.setFocus()
+        idx = self._xy_to_idx(event.position().x(), event.position().y())
+        if event.button() == Qt.MouseButton.RightButton:
+            if idx is not None:
+                self._cursor_idx = idx
+            menu = QMenu(self)
+            menu.addAction("Select to Beginning (Ctrl+Home)", self.select_to_beginning)
+            menu.addAction("Select to End (Ctrl+End)", self.select_to_end)
+            menu.exec(event.globalPosition().toPoint())
+            return
         if event.button() != Qt.MouseButton.LeftButton:
             return
-        idx = self._xy_to_idx(event.position().x(), event.position().y())
         if idx is not None:
+            self._cursor_idx = idx
             self._sel_anchor = idx
             self._sel_range = (idx, idx)
             self._dragging = True
@@ -315,6 +358,7 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
             return
         idx = self._xy_to_idx(event.position().x(), event.position().y())
         if idx is not None:
+            self._cursor_idx = idx
             self._sel_range = (min(self._sel_anchor, idx), max(self._sel_anchor, idx))
             self.viewport().update()
 

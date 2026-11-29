@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetricsF, QKeyEvent, QMouseEvent, QPainter, QPen
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QFont, QFontMetricsF, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QApplication,
     QColorDialog,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -27,9 +28,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..config.preferences import UserPreferences, load_preferences
-from ..constants import ANNOTATION_COLOR_PALETTE
+from ..constants import ANNOTATION_COLOR_PALETTE, CODON_TABLE, COMPLEMENT_MAP
 from ..controllers import SequenceEditorController
-from ..models import SequenceAnnotation, SequenceRecord
+from ..models import SequenceAnnotation, SequenceRecord, compute_annotated_translations
 from .icons import get_qicon
 
 
@@ -89,6 +90,10 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         self.preferences = preferences
         self.font_size = max(9, preferences.font_size)
         self.edit_mode = "insert"
+        self.translation_frames: int = 0
+        self.active_reading_frames: set[int] = set()
+        self.active_rev_reading_frames: set[int] = set()
+        self.show_annotated_translations: bool = False
         self.residues_per_line = 60
         self.ruler_h = 20.0
         self.lane_h = 15.0
@@ -103,6 +108,63 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
     def zoom(self, delta: int) -> None:
         self.font_size = max(7, min(26, self.font_size + delta))
         self._sync_scrollbars()
+        self.viewport().update()
+
+    def set_translation_frames(self, frames: int) -> None:
+        cnt = max(0, min(3, int(frames)))
+        self.translation_frames = cnt
+        self.active_reading_frames = set(range(cnt))
+        self._sync_scrollbars()
+        self.viewport().update()
+
+    def set_reading_frame_enabled(self, frame_idx: int, enabled: bool) -> None:
+        if frame_idx not in (0, 1, 2):
+            return
+        if enabled:
+            self.active_reading_frames.add(frame_idx)
+        else:
+            self.active_reading_frames.discard(frame_idx)
+        self.translation_frames = len(self.active_reading_frames)
+        self._sync_scrollbars()
+        self.viewport().update()
+
+    def set_rev_reading_frame_enabled(self, frame_idx: int, enabled: bool) -> None:
+        if frame_idx not in (0, 1, 2):
+            return
+        if enabled:
+            self.active_rev_reading_frames.add(frame_idx)
+        else:
+            self.active_rev_reading_frames.discard(frame_idx)
+        self._sync_scrollbars()
+        self.viewport().update()
+
+    def set_show_annotated_translations(self, enabled: bool) -> None:
+        self.show_annotated_translations = bool(enabled)
+        self._sync_scrollbars()
+        self.viewport().update()
+
+    def select_to_beginning(self) -> None:
+        n = len(self.controller.record.seq)
+        if n <= 0:
+            return
+        cur = max(0, min(n - 1, self.controller.cursor_pos))
+        self._sel_anchor = cur
+        self.controller.selection = (0, cur)
+        self.controller.cursor_pos = 0
+        self.verticalScrollBar().setValue(0)
+        self.status_changed.emit(f'Selected 1..{cur + 1} ({cur + 1} residues)')
+        self.viewport().update()
+
+    def select_to_end(self) -> None:
+        n = len(self.controller.record.seq)
+        if n <= 0:
+            return
+        cur = max(0, min(n - 1, self.controller.cursor_pos))
+        self._sel_anchor = cur
+        self.controller.selection = (cur, n - 1)
+        self.controller.cursor_pos = n - 1
+        self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())
+        self.status_changed.emit(f'Selected {cur + 1}..{n} ({n - cur} residues)')
         self.viewport().update()
 
     def set_edit_mode(self, mode: str) -> None:
@@ -209,6 +271,28 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
             self._line_rects = []
             self._ann_hit_rects = []
             ann_id_map = {id(a): idx for idx, a in enumerate(self.controller.record.annotations)}
+            aa_fg_pens: dict[str, QPen] = {
+                k.upper(): QPen(QColor(fg)) for k, (_bg, fg) in aa_palette.items()
+            }
+            stop_pen = QPen(QColor("#ff5252" if ui_theme["canvas_bg"].lower().startswith("#1") else "#c62828"))
+            trans_font = QFont(self.preferences.font_family or "Courier New", max(7, self.font_size - 2), QFont.Weight.Bold)
+            trans_row_h = max(12.0, ch * 0.72)
+            ann_trans_tracks = (
+                compute_annotated_translations(self.controller.record)
+                if (self.show_annotated_translations and not self.controller.record.is_toggled_protein)
+                else []
+            )
+            active_rf = (
+                sorted(self.active_reading_frames)
+                if not self.controller.record.is_toggled_protein
+                else []
+            )
+            active_rev_rf = (
+                sorted(self.active_rev_reading_frames)
+                if not self.controller.record.is_toggled_protein
+                else []
+            )
+            is_dark_canvas = canvas_bg.lightness() < 128
             cur_y = 8.0
             for line_idx in range(scroll_line, total_lines):
                 if cur_y > vh:
@@ -292,7 +376,106 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
                 placed = _pack_line_annotations(
                     self.controller.record.annotations, start_i, end_i, seq_len=n
                 )
-                base_bar_y = seq_y + ch + 4.0
+                trans_cur_y = seq_y + ch + 2.0
+                # Optional selected forward reading-frame translation rows (+1, +2, +3) under sequence
+                if active_rf and end_i > start_i:
+                    for frame_i in active_rf:
+                        painter.setFont(ruler_font)
+                        painter.setPen(pos_pen)
+                        painter.drawText(
+                            QRectF(4.0, trans_cur_y, left_margin - 10.0, trans_row_h),
+                            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                            f"+{frame_i + 1}",
+                        )
+                        painter.setFont(trans_font)
+                        # Find codons whose middle base (c0 + 1) lies in [start_i, end_i)
+                        first_c0 = max(frame_i, ((start_i - 1 - frame_i) // 3) * 3 + frame_i)
+                        if first_c0 < frame_i:
+                            first_c0 = frame_i
+                        for c0 in range(first_c0, min(n - 2, end_i), 3):
+                            mid_idx = c0 + 1
+                            if start_i <= mid_idx < end_i:
+                                codon = (seq[c0] + seq[c0 + 1] + seq[c0 + 2]).upper().replace("U", "T")
+                                if "-" in codon or "." in codon:
+                                    continue
+                                aa = CODON_TABLE.get(codon, "X")
+                                off_m = mid_idx - start_i
+                                xm = x_for_offset(off_m)
+                                painter.setPen(stop_pen if aa == "*" else aa_fg_pens.get(aa, pos_pen))
+                                painter.drawText(
+                                    QRectF(xm, trans_cur_y, cw, trans_row_h),
+                                    Qt.AlignmentFlag.AlignCenter,
+                                    aa,
+                                )
+                        trans_cur_y += trans_row_h
+
+                # Optional selected reverse-strand reading-frame translation rows (-1, -2, -3)
+                if active_rev_rf and end_i > start_i and n >= 3:
+                    for frame_i in active_rev_rf:
+                        painter.setFont(ruler_font)
+                        painter.setPen(pos_pen)
+                        painter.drawText(
+                            QRectF(4.0, trans_cur_y, left_margin - 10.0, trans_row_h),
+                            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                            f"-{frame_i + 1}",
+                        )
+                        painter.setFont(trans_font)
+                        # Reverse-strand codons: p0 = n - 1 - frame_i - 3*k, p1 = p0 - 1, p2 = p0 - 2
+                        max_p1 = n - 2 - frame_i
+                        if max_p1 >= 1:
+                            lo_p1 = max(1, start_i)
+                            rem = (max_p1 - lo_p1) % 3
+                            first_p1 = lo_p1 + rem
+                            for p1 in range(first_p1, min(max_p1 + 1, end_i), 3):
+                                p0 = p1 + 1
+                                p2 = p1 - 1
+                                codon_raw = (seq[p0] + seq[p1] + seq[p2]).upper()
+                                if "-" in codon_raw or "." in codon_raw:
+                                    continue
+                                codon = codon_raw.translate(COMPLEMENT_MAP).replace("U", "T")
+                                aa = CODON_TABLE.get(codon, "X")
+                                xm = x_for_offset(p1 - start_i)
+                                painter.setPen(stop_pen if aa == "*" else aa_fg_pens.get(aa, pos_pen))
+                                painter.drawText(
+                                    QRectF(xm, trans_cur_y, cw, trans_row_h),
+                                    Qt.AlignmentFlag.AlignCenter,
+                                    aa,
+                                )
+                        trans_cur_y += trans_row_h
+
+                # Optional annotated CDS / ORF reading-frame translations
+                if ann_trans_tracks and end_i > start_i:
+                    for tr in ann_trans_tracks:
+                        if not any(start_i <= p < end_i for p in tr.aa_by_pos):
+                            continue
+                        tr_col = QColor(tr.color)
+                        if not is_dark_canvas and tr_col.lightness() > 155:
+                            tr_col = tr_col.darker(200)
+                        elif is_dark_canvas and tr_col.lightness() < 105:
+                            tr_col = tr_col.lighter(180)
+                        tr_pen = QPen(tr_col)
+                        short_lbl = tr.label[:8] + ("…" if len(tr.label) > 8 else "")
+                        painter.setFont(ruler_font)
+                        painter.setPen(tr_pen)
+                        painter.drawText(
+                            QRectF(2.0, trans_cur_y, left_margin - 8.0, trans_row_h),
+                            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                            short_lbl,
+                        )
+                        painter.setFont(trans_font)
+                        for idx in range(start_i, end_i):
+                            aa = tr.aa_by_pos.get(idx)
+                            if aa is not None:
+                                x0 = x_for_offset(idx - start_i)
+                                painter.setPen(stop_pen if aa == "*" else tr_pen)
+                                painter.drawText(
+                                    QRectF(x0, trans_cur_y, cw, trans_row_h),
+                                    Qt.AlignmentFlag.AlignCenter,
+                                    aa,
+                                )
+                        trans_cur_y += trans_row_h
+
+                base_bar_y = trans_cur_y + 2.0
                 for lane_idx, a_s, a_e, segs, ann in placed:
                     bar_y = base_bar_y + lane_idx * (self.lane_h + self.lane_gap)
                     col_key = ann.color or "#1565c0"
@@ -309,7 +492,10 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
                         painter.setPen(QPen(bar_col, 2.0, Qt.PenStyle.DashLine))
                         painter.drawLine(int(conn_x0), mid_y, int(conn_x1), mid_y)
 
-                    # Draw each exon segment clipped to this line
+                    # Draw each exon segment clipped to this line with directional arrow tips
+                    feat_s0 = segs[0][0] - 1
+                    feat_e0 = segs[-1][1] - 1
+                    lbl_pen = QPen(QColor("#111111") if bar_col.lightness() > 165 else QColor("#ffffff"))
                     labeled = False
                     for seg_s_1, seg_e_1 in segs:
                         s_clip = max(start_i, seg_s_1 - 1)
@@ -318,25 +504,63 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
                             continue
                         bx0 = x_for_offset(s_clip - start_i)
                         bx1 = x_for_offset(e_clip - start_i) + cw
-                        bar_rect = QRectF(bx0, bar_y, max(8.0, bx1 - bx0), self.lane_h)
-                        painter.fillRect(bar_rect, bar_col)
+                        w_bar = max(8.0, bx1 - bx0)
+                        bar_rect = QRectF(bx0, bar_y, w_bar, self.lane_h)
+                        mid_y = bar_y + self.lane_h / 2.0
+                        tip_w = min(7.0, max(4.0, w_bar * 0.4))
+                        pt_right = ann.strand == "+" and e_clip == feat_e0 and w_bar > tip_w
+                        pt_left = ann.strand == "-" and s_clip == feat_s0 and w_bar > tip_w
+
+                        if pt_right:
+                            poly = QPolygonF([
+                                QPointF(bx0, bar_y),
+                                QPointF(bx0 + w_bar - tip_w, bar_y),
+                                QPointF(bx0 + w_bar, mid_y),
+                                QPointF(bx0 + w_bar - tip_w, bar_y + self.lane_h),
+                                QPointF(bx0, bar_y + self.lane_h),
+                            ])
+                        elif pt_left:
+                            poly = QPolygonF([
+                                QPointF(bx0, mid_y),
+                                QPointF(bx0 + tip_w, bar_y),
+                                QPointF(bx0 + w_bar, bar_y),
+                                QPointF(bx0 + w_bar, bar_y + self.lane_h),
+                                QPointF(bx0 + tip_w, bar_y + self.lane_h),
+                            ])
+                        else:
+                            poly = QPolygonF([
+                                QPointF(bx0, bar_y),
+                                QPointF(bx0 + w_bar, bar_y),
+                                QPointF(bx0 + w_bar, bar_y + self.lane_h),
+                                QPointF(bx0, bar_y + self.lane_h),
+                            ])
+
+                        painter.setBrush(bar_col)
+                        painter.setPen(Qt.PenStyle.NoPen)
+                        painter.drawPolygon(poly)
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+
                         orig_idx = ann_id_map.get(id(ann))
                         if orig_idx is not None:
                             self._ann_hit_rects.append((bar_rect, orig_idx))
                         if not labeled:
                             painter.setFont(ruler_font)
-                            painter.setPen(ann_text_pen)
+                            painter.setPen(lbl_pen)
+                            pad_l = (tip_w + 2.0) if pt_left else 3.0
+                            pad_r = -(tip_w + 2.0) if pt_right else -2.0
                             painter.drawText(
-                                bar_rect.adjusted(3, 0, -2, 0),
+                                bar_rect.adjusted(pad_l, 0, pad_r, 0),
                                 Qt.AlignmentFlag.AlignVCenter,
                                 ann.label,
                             )
                             labeled = True
 
                 num_lanes = (max(p[0] for p in placed) + 1) if placed else 0
+                extra_trans_h = max(0.0, trans_cur_y - (seq_y + ch + 2.0))
                 line_total_h = (
                     self.ruler_h
                     + ch
+                    + extra_trans_h
                     + num_lanes * (self.lane_h + self.lane_gap)
                     + (6.0 if num_lanes else 0.0)
                     + 14.0
@@ -409,6 +633,12 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
         n = len(self.controller.record.seq)
 
+        if ctrl and key == Qt.Key.Key_Home:
+            self.select_to_beginning()
+            return
+        if ctrl and key == Qt.Key.Key_End:
+            self.select_to_end()
+            return
         if ctrl and key == Qt.Key.Key_A:
             if n > 0:
                 self._sel_anchor = 0
@@ -520,7 +750,7 @@ class QtAnnotationDialog(QDialog):
 
         self.cat_cb = QComboBox(self)
         self.cat_cb.setEditable(True)
-        self.cat_cb.addItems(["CDS", "Promoter", "Terminator", "Primer", "Origin", "Resistance", "Exon", "Intron", "Misc"])
+        self.cat_cb.addItems(["CDS", "ORF", "Promoter", "Terminator", "Primer", "Origin", "Resistance", "Exon", "Intron", "Misc"])
         self.cat_cb.setCurrentText(initial.category if initial else "CDS")
         self.cat_cb.currentTextChanged.connect(self._on_category_changed)
         form.addRow("Category:", self.cat_cb)
@@ -570,7 +800,7 @@ class QtAnnotationDialog(QDialog):
         root.addLayout(bar)
 
     def _on_category_changed(self, cat: str) -> None:
-        cats = ["CDS", "Promoter", "Terminator", "Primer", "Origin", "Resistance", "Exon", "Intron", "Misc"]
+        cats = ["CDS", "ORF", "Promoter", "Terminator", "Primer", "Origin", "Resistance", "Exon", "Intron", "Misc"]
         if cat in cats:
             self._color_hex = ANNOTATION_COLOR_PALETTE[cats.index(cat) % len(ANNOTATION_COLOR_PALETTE)]
             self.color_ed.setText(self._color_hex)
@@ -685,6 +915,7 @@ class QtSequenceEditorWindow(QMainWindow):
 
         tb.addSeparator()
         find_act = QAction(self._theme_icon("tool.blast"), "Find Motif...", self)
+        find_act.setShortcut(QKeySequence("Ctrl+F"))
         find_act.triggered.connect(self._find_motif)
         tb.addAction(self._track_action("tool.blast", find_act))
 
@@ -715,6 +946,35 @@ class QtSequenceEditorWindow(QMainWindow):
         zo = QAction(self._theme_icon("view.zoom_out"), "Zoom Out", self)
         zo.triggered.connect(lambda: self.canvas.zoom(-2))
         tb.addAction(self._track_action("view.zoom_out", zo))
+
+        tb.addSeparator()
+        tb.addWidget(QLabel(" Frames:", tb))
+        self.rf_checkboxes: dict[int, QCheckBox] = {}
+        for frame_idx, lbl in ((0, "+1"), (1, "+2"), (2, "+3")):
+            chk = QCheckBox(lbl, tb)
+            chk.setChecked(False)
+            chk.setEnabled(not self.controller.record.is_toggled_protein)
+            chk.toggled.connect(
+                lambda checked, f=frame_idx: self.canvas.set_reading_frame_enabled(f, checked)
+            )
+            self.rf_checkboxes[frame_idx] = chk
+            tb.addWidget(chk)
+        self.rev_rf_checkboxes: dict[int, QCheckBox] = {}
+        for frame_idx, lbl in ((0, "-1"), (1, "-2"), (2, "-3")):
+            chk = QCheckBox(lbl, tb)
+            chk.setChecked(False)
+            chk.setEnabled(not self.controller.record.is_toggled_protein)
+            chk.toggled.connect(
+                lambda checked, f=frame_idx: self.canvas.set_rev_reading_frame_enabled(f, checked)
+            )
+            self.rev_rf_checkboxes[frame_idx] = chk
+            tb.addWidget(chk)
+
+        self.show_ann_trans_chk = QCheckBox("Translate CDS/ORF", tb)
+        self.show_ann_trans_chk.setChecked(False)
+        self.show_ann_trans_chk.setEnabled(not self.controller.record.is_toggled_protein)
+        self.show_ann_trans_chk.toggled.connect(self.canvas.set_show_annotated_translations)
+        tb.addWidget(self.show_ann_trans_chk)
 
     def _on_edit_mode_changed(self, val: str) -> None:
         self.canvas.set_edit_mode(val.lower())
@@ -876,6 +1136,8 @@ class QtSequenceEditorWindow(QMainWindow):
         menu.addAction("Paste", self._paste)
         menu.addAction("Delete", self._delete_selection)
         menu.addAction("Select All", self._select_all)
+        menu.addAction("Select to Beginning (Ctrl+Home)", self.canvas.select_to_beginning)
+        menu.addAction("Select to End (Ctrl+End)", self.canvas.select_to_end)
         menu.addSeparator()
         menu.addAction("Undo", self._undo)
         menu.addAction("Redo", self._redo)

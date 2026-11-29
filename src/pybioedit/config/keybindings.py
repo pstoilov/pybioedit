@@ -18,6 +18,7 @@ ACTION_LABELS: dict[str, str] = {
     "edit.copy_sequences": "Copy Selected Sequence(s)",
     "edit.paste_sequences": "Paste Sequence(s)",
     "edit.delete_sequences": "Delete Selected Sequence(s)",
+    "edit.find": "Find Motif / Sequence",
     "edit.select_all": "Select All Sequences",
     "edit.toggle_lock": "Toggle Lock Selected Sequence",
     "edit.toggle_edit_mode": "Toggle Insert / Overwrite Mode",
@@ -26,6 +27,9 @@ ACTION_LABELS: dict[str, str] = {
     "seq.edit_sequence": "Edit Selected Sequence",
     "seq.six_frame": "Sorted Six Frame Translation",
     "seq.plasmid_map": "Plasmid / Feature Map",
+    "seq.revcomp_selected": "Reverse Complement (Selected)",
+    "seq.reverse_selected": "Reverse (Selected)",
+    "seq.toggle_translation": "Toggle Translation (Selected)",
 }
 
 DEFAULT_KEYBINDINGS: dict[str, str] = {
@@ -42,6 +46,7 @@ DEFAULT_KEYBINDINGS: dict[str, str] = {
     "edit.copy_sequences": "<Control-Shift-C>",
     "edit.paste_sequences": "<Control-Shift-V>",
     "edit.delete_sequences": "<Control-Delete>",
+    "edit.find": "<Control-f>",
     "edit.select_all": "<Control-a>",
     "edit.toggle_lock": "<Control-l>",
     "edit.toggle_edit_mode": "<Insert>",
@@ -50,6 +55,9 @@ DEFAULT_KEYBINDINGS: dict[str, str] = {
     "seq.edit_sequence": "<Control-e>",
     "seq.six_frame": "<Control-t>",
     "seq.plasmid_map": "<Control-m>",
+    "seq.revcomp_selected": "<Control-r>",
+    "seq.reverse_selected": "<Control-Shift-R>",
+    "seq.toggle_translation": "<Control-g>",
 }
 
 _TK_SEQUENCE_RE = re.compile(r"^<[^>]+>$")
