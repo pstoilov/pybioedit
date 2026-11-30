@@ -14,8 +14,9 @@ on:
 jobs:
   test-and-bundle:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -47,6 +48,12 @@ jobs:
         if: runner.os == 'Windows'
         run: pytest -v
 
+      - name: Run unit tests (macOS)
+        if: runner.os == 'macOS'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: pytest -v
+
       - name: Build standalone executable (Linux)
         if: runner.os == 'Linux'
         run: python -m PyInstaller --onefile --windowed --noupx --name PyBioEdit --paths src --collect-data qtawesome src/pybioedit/__main__.py
@@ -54,6 +61,20 @@ jobs:
       - name: Build standalone folder (Windows)
         if: runner.os == 'Windows'
         run: python -m PyInstaller --onedir --windowed --noupx --name PyBioEdit --paths src --collect-data qtawesome src/pybioedit/__main__.py
+
+      - name: Build standalone app bundle (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          python -m PyInstaller --onedir --windowed --noupx \
+            --name PyBioEdit --paths src --collect-data qtawesome \
+            --osx-bundle-identifier org.pybioedit.PyBioEdit \
+            src/pybioedit/__main__.py
+
+      - name: Package macOS .app bundle
+        if: runner.os == 'macOS'
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent dist/PyBioEdit.app dist/PyBioEdit-macOS.zip
+          rm -rf dist/PyBioEdit.app dist/PyBioEdit
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -90,7 +111,7 @@ jobs:
 
       - name: Run unit tests (openSUSE Leap)
         env:
-            QT_QPA_PLATFORM: offscreen
+          QT_QPA_PLATFORM: offscreen
         run: xvfb-run -a .venv/bin/pytest -v
 
       - name: Build standalone executable (openSUSE Leap)
