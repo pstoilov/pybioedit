@@ -305,6 +305,9 @@ class QtMainWindow(QMainWindow):
         tools_m.addAction(self._actions["tool.ucsc"])
         tools_m.addSeparator()
         tools_m.addAction(self._actions["tool.contig"])
+        tools_m.addSeparator()
+        tools_m.addAction("Restriction Digest & Gel Simulation...", self.open_restriction_digest)
+        tools_m.addAction("Compare Sequences by Restriction Digest...", self.open_digest_comparison)
 
         view_m = mb.addMenu("&View")
         view_m.addAction(self._actions["view.zoom_in"])
@@ -1017,6 +1020,44 @@ class QtMainWindow(QMainWindow):
 
         dlg = QtPreferencesDialog(self.preferences, on_apply=_apply, parent=self)
         dlg.exec()
+
+    def open_restriction_digest(self) -> None:
+        if not self.controller.records:
+            return
+        from .digest_window import QtRestrictionDigestWindow
+
+        sel_rows = self._target_rows() or [0]
+        win = QtRestrictionDigestWindow(
+            self.controller.records,
+            initial_selected_indices=sel_rows,
+            preferences=self.preferences,
+            parent=self,
+        )
+        win.show()
+        self._child_windows.append(win)
+
+    def open_digest_comparison(self) -> None:
+        if len(self.controller.records) < 2:
+            QMessageBox.information(
+                self,
+                "Compare by Restriction Digest",
+                "Need at least 2 sequences in the alignment to compare restriction digests.",
+            )
+            return
+        from .digest_compare_window import QtDigestCompareWindow
+
+        sel_rows = self._target_rows()
+        idx_a = sel_rows[0] if len(sel_rows) >= 1 else 0
+        idx_b = sel_rows[1] if len(sel_rows) >= 2 else (1 if idx_a == 0 else 0)
+        win = QtDigestCompareWindow(
+            self.controller.records,
+            initial_idx_a=idx_a,
+            initial_idx_b=idx_b,
+            preferences=self.preferences,
+            parent=self,
+        )
+        win.show()
+        self._child_windows.append(win)
 
     def open_contig_assembler(self) -> None:
         from .contig_dialog import QtContigAssemblyDialog

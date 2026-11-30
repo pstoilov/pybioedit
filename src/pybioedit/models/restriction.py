@@ -803,3 +803,376 @@ def compute_digest_fragments(
 
     fragments.sort(key=lambda f: f.length_bp, reverse=True)
     return fragments
+
+
+@dataclass
+class DigestResult:
+    """Full in-silico restriction digest output for a single SequenceRecord."""
+
+    record_name: str
+    topology: str
+    seq_length: int
+    enzymes: tuple[str, ...]
+    fragments: list[DigestFragment]
+    fragment_sequences: list[str]
+    is_uncut_circular: bool
+
+
+def extract_fragment_sequence(record: SequenceRecord, frag: DigestFragment) -> str:
+    """Extract the 5'->3' ungapped DNA sequence of `frag` from `record` (handling circular wrap-around)."""
+    clean = record.ungapped_sequence_str.upper()
+    n = len(clean)
+    if n == 0 or frag.length_bp <= 0:
+        return ""
+    if frag.left_enzyme == "Uncut" and frag.right_enzyme == "Uncut":
+        return clean
+    s0 = max(0, min(n - 1, frag.start_bp - 1))
+    e0 = max(0, min(n - 1, frag.end_bp - 1))
+    if frag.start_bp <= frag.end_bp and frag.length_bp == (e0 - s0 + 1):
+        return clean[s0 : e0 + 1]
+    # Circular wrap-around fragment
+    return clean[s0:] + clean[: e0 + 1]
+
+
+def digest_sequence_with_fragments(
+    record: SequenceRecord,
+    selected_enzymes: Iterable[str],
+    scan: EnzymeScanResult | None = None,
+) -> DigestResult:
+    """Digest `record` with `selected_enzymes`, extracting fragment coordinates and sequences."""
+    enz_tuple = tuple(sorted(set(selected_enzymes), key=lambda s: s.lower()))
+    frags = compute_digest_fragments(record, enz_tuple, scan=scan)
+    is_uncut_circ = (
+        record.topology == "circular"
+        and len(frags) == 1
+        and frags[0].left_enzyme == "Uncut"
+        and frags[0].right_enzyme == "Uncut"
+    )
+    frag_seqs = [extract_fragment_sequence(record, f) for f in frags]
+    return DigestResult(
+        record_name=record.name,
+        topology=record.topology,
+        seq_length=record.ungapped_length,
+        enzymes=enz_tuple,
+        fragments=frags,
+        fragment_sequences=frag_seqs,
+        is_uncut_circular=is_uncut_circ,
+    )
+
+
+def build_digest_gel_lanes(
+    digest_results: list[DigestResult],
+    detection_method: str = "stain",
+    probe_seq: str = "",
+    min_probe_seed: int = 10,
+) -> tuple[list["GelLane"], list[str]]:
+    """Build per-lane normalized GelLanes from DigestResults.
+
+    Uncut circular DNA sequences are excluded from the gel lanes (their names
+    are returned in the second element of the tuple so the UI can notify the user).
+    """
+    from .gel import (
+        GelBand,
+        GelLane,
+        compute_lane_band_intensities,
+        compute_probe_overlap_span,
+        format_size_label,
+    )
+
+    lanes: list[GelLane] = []
+    skipped_uncut_circular: list[str] = []
+
+    for dres in digest_results:
+        if dres.is_uncut_circular:
+            skipped_uncut_circular.append(dres.record_name)
+            continue
+
+        raw_weights: list[float] = []
+        kept_indices: list[int] = []
+
+        for idx, (frag, fseq) in enumerate(zip(dres.fragments, dres.fragment_sequences)):
+            if detection_method == "end_label":
+                w = 1.0
+            elif detection_method == "southern_blot":
+                span = compute_probe_overlap_span(fseq, probe_seq, min_seed=min_probe_seed)
+                if span <= 0:
+                    continue
+                w = float(span)
+            else:
+                # "stain": band intensity proportional to fragment size (bp)
+                w = float(max(1, frag.length_bp))
+            raw_weights.append(w)
+            kept_indices.append(idx)
+
+        norm_intensities = compute_lane_band_intensities(raw_weights)
+        bands: list[GelBand] = []
+        for k_i, frag_idx in enumerate(kept_indices):
+            frag = dres.fragments[frag_idx]
+            inten = norm_intensities[k_i]
+            lbl = format_size_label(frag.length_bp, "bp")
+            tip = (
+                f"{dres.record_name} — Fragment #{frag_idx + 1}: {frag.length_bp} bp "
+                f"({frag.start_bp}..{frag.end_bp})\n"
+                f"Ends: {frag.left_enzyme} ({frag.left_overhang}) / {frag.right_enzyme} ({frag.right_overhang})\n"
+                f"Relative Intensity: {inten * 100.0:.1f}%"
+            )
+            bands.append(
+                GelBand(
+                    size=float(frag.length_bp),
+                    intensity=inten,
+                    label=lbl,
+                    tooltip=tip,
+                    meta={
+                        "record_name": dres.record_name,
+                        "frag_index": frag_idx,
+                        "start_bp": frag.start_bp,
+                        "end_bp": frag.end_bp,
+                        "left_enzyme": frag.left_enzyme,
+                        "right_enzyme": frag.right_enzyme,
+                        "left_overhang": frag.left_overhang,
+                        "right_overhang": frag.right_overhang,
+                        "raw_weight": raw_weights[k_i],
+                    },
+                )
+            )
+        lanes.append(GelLane(name=dres.record_name, bands=bands, is_ladder=False))
+
+    return lanes, skipped_uncut_circular
+
+
+@dataclass
+class DiagnosticDigestSuggestion:
+    """Suggested single- or double-enzyme digest that distinguishes two sequences."""
+
+    enzymes: tuple[str, ...]
+    digest_a: DigestResult
+    digest_b: DigestResult
+    separation_score: float  # Symmetric migration-space distance in [0, 1]
+    tier_label: str = ""
+
+    @property
+    def digest_label(self) -> str:
+        return " + ".join(self.enzymes)
+
+    @property
+    def sizes_a(self) -> list[int]:
+        return [f.length_bp for f in self.digest_a.fragments]
+
+    @property
+    def sizes_b(self) -> list[int]:
+        return [f.length_bp for f in self.digest_b.fragments]
+
+
+def _migration_pattern_distance(
+    sizes_a: list[int],
+    sizes_b: list[int],
+    concentration_pct: float = 1.0,
+) -> float:
+    """Compute symmetric max-min migration distance between two fragment size lists on an agarose gel.
+
+    Returns 0.0 if the two band patterns are indistinguishable, or a larger value
+    (up to ~0.9) when at least one band in either lane is well-separated from all
+    bands in the other lane.
+    """
+    from .gel import simulate_mobility
+
+    if not sizes_a and not sizes_b:
+        return 0.0
+    if not sizes_a or not sizes_b:
+        return 1.0
+
+    ys_a = [simulate_mobility(sz, concentration_pct=concentration_pct) for sz in sizes_a]
+    ys_b = [simulate_mobility(sz, concentration_pct=concentration_pct) for sz in sizes_b]
+
+    max_diff_a = max(min(abs(ya - yb) for yb in ys_b) for ya in ys_a)
+    max_diff_b = max(min(abs(yb - ya) for ya in ys_a) for yb in ys_b)
+    return max(max_diff_a, max_diff_b)
+
+
+def suggest_diagnostic_digests(
+    record_a: SequenceRecord,
+    record_b: SequenceRecord,
+    concentration_pct: float = 1.0,
+    max_suggestions: int = 3,
+    max_bands_per_lane: int = 8,
+    min_separation: float = 0.04,
+    custom_enzyme_pool: Iterable[str] | None = None,
+    deduplicate_isoschizomers: bool = True,
+) -> tuple[list[DiagnosticDigestSuggestion], str]:
+    """Suggest up to `max_suggestions` single- or double-enzyme digests distinguishing two sequences.
+
+    When `custom_enzyme_pool` is None, uses a 3-tier adaptive commercial pool:
+      - Tier 1 (default, all lengths): >= 6 non-N bp recognition sites.
+      - Tier 2 (if < max_suggestions and max(|A|, |B|) < 1000 bp): adds 5-base cutters.
+      - Tier 3 (if < max_suggestions and max(|A|, |B|) < 500 bp): adds 4-base cutters.
+
+    Any digest leaving a circular sequence uncut is excluded as unsuitable.
+    Returns `(suggestions, pool_description)`.
+    """
+    if record_a.is_toggled_protein or record_b.is_toggled_protein:
+        return [], "N/A (protein sequence)"
+    len_a = record_a.ungapped_length
+    len_b = record_b.ungapped_length
+    if len_a == 0 or len_b == 0:
+        return [], "Empty sequence"
+
+    catalog = get_enzyme_catalog(
+        deduplicate_isoschizomers=deduplicate_isoschizomers,
+        use_biopython=False,
+    )
+    scan_a = scan_restriction_enzymes(record_a, enzymes=catalog)
+    scan_b = scan_restriction_enzymes(record_b, enzymes=catalog)
+
+    max_len = max(len_a, len_b)
+
+    def _evaluate_pool(pool_names: list[str], tier_lbl: str) -> list[tuple[float, DiagnosticDigestSuggestion]]:
+        # Filter out enzymes that never cut either sequence or cut too frequently
+        usable: list[str] = []
+        for name in pool_names:
+            ca = scan_a.cut_counts.get(name, 0)
+            cb = scan_b.cut_counts.get(name, 0)
+            if ca == 0 and cb == 0:
+                continue
+            if ca > max_bands_per_lane or cb > max_bands_per_lane:
+                continue
+            usable.append(name)
+
+        scored: list[tuple[float, DiagnosticDigestSuggestion]] = []
+
+        def _score_combo(enz_tuple: tuple[str, ...]) -> None:
+            da = digest_sequence_with_fragments(record_a, enz_tuple, scan=scan_a)
+            db = digest_sequence_with_fragments(record_b, enz_tuple, scan=scan_b)
+            # Exclude digests that leave a circular sequence uncut
+            if da.is_uncut_circular or db.is_uncut_circular:
+                return
+            if len(da.fragments) > max_bands_per_lane or len(db.fragments) > max_bands_per_lane:
+                return
+            sa = [f.length_bp for f in da.fragments]
+            sb = [f.length_bp for f in db.fragments]
+            if sa == sb:
+                return
+            sep = _migration_pattern_distance(sa, sb, concentration_pct=concentration_pct)
+            if sep < min_separation:
+                return
+
+            # Composite score: separation + simplicity bonus for single digest - clutter penalty
+            n_bands = max(len(sa), len(sb))
+            simplicity_bonus = 0.035 if len(enz_tuple) == 1 else 0.0
+            clutter_penalty = max(0, n_bands - 4) * 0.015
+            tiny_penalty = 0.02 if any(sz < 100 for sz in sa + sb) else 0.0
+            rank_score = sep + simplicity_bonus - clutter_penalty - tiny_penalty
+            scored.append(
+                (
+                    rank_score,
+                    DiagnosticDigestSuggestion(
+                        enzymes=enz_tuple,
+                        digest_a=da,
+                        digest_b=db,
+                        separation_score=sep,
+                        tier_label=tier_lbl,
+                    ),
+                )
+            )
+
+        # 1. Single digests
+        for name in usable:
+            _score_combo((name,))
+
+        # 2. Double digests (cap pairwise pool to top 40 enzymes by low cut count for speed)
+        pair_pool = sorted(
+            usable,
+            key=lambda n: (
+                abs(scan_a.cut_counts.get(n, 0) - scan_b.cut_counts.get(n, 0)) == 0,
+                scan_a.cut_counts.get(n, 0) + scan_b.cut_counts.get(n, 0),
+                n.lower(),
+            ),
+        )[:40]
+        for i in range(len(pair_pool)):
+            e1 = pair_pool[i]
+            c1a = scan_a.cut_counts.get(e1, 0)
+            c1b = scan_b.cut_counts.get(e1, 0)
+            for j in range(i + 1, len(pair_pool)):
+                e2 = pair_pool[j]
+                if (c1a + scan_a.cut_counts.get(e2, 0)) > max_bands_per_lane:
+                    continue
+                if (c1b + scan_b.cut_counts.get(e2, 0)) > max_bands_per_lane:
+                    continue
+                _score_combo(tuple(sorted((e1, e2), key=lambda s: s.lower())))
+
+        scored.sort(
+            key=lambda item: (item[0], item[1].separation_score, -len(item[1].enzymes)),
+            reverse=True,
+        )
+        return scored
+
+    def _select_diverse(
+        existing: list[DiagnosticDigestSuggestion],
+        candidates: list[tuple[float, DiagnosticDigestSuggestion]],
+        limit: int,
+    ) -> list[DiagnosticDigestSuggestion]:
+        chosen = list(existing)
+        used_combos = {s.enzymes for s in chosen}
+        used_enzymes = {e for s in chosen for e in s.enzymes}
+
+        # Pass 1: prefer completely disjoint enzyme sets
+        for _sc, sug in candidates:
+            if len(chosen) >= limit:
+                break
+            if sug.enzymes in used_combos:
+                continue
+            if any(e in used_enzymes for e in sug.enzymes):
+                continue
+            chosen.append(sug)
+            used_combos.add(sug.enzymes)
+            used_enzymes.update(sug.enzymes)
+
+        # Pass 2: if still < limit, allow overlapping enzymes with distinct combos
+        for _sc, sug in candidates:
+            if len(chosen) >= limit:
+                break
+            if sug.enzymes in used_combos:
+                continue
+            chosen.append(sug)
+            used_combos.add(sug.enzymes)
+
+        return chosen
+
+    if custom_enzyme_pool is not None:
+        pool_list = [n for n in custom_enzyme_pool if n in catalog]
+        cands = _evaluate_pool(pool_list, "Custom pool")
+        chosen = _select_diverse([], cands, max_suggestions)
+        return chosen, f"Custom pool ({len(pool_list)} enzymes)"
+
+    # Tier 1: Commercial >= 6 non-N bp cutters
+    tier1_pool = [
+        name
+        for name, enz in catalog.items()
+        if enz.commercial and enz.effective_site_len >= 6
+    ]
+    cands1 = _evaluate_pool(tier1_pool, ">=6 bp")
+    chosen = _select_diverse([], cands1, max_suggestions)
+    pool_desc = f"Commercial >=6 bp ({len(tier1_pool)})"
+
+    # Tier 2: Fallback to include 5-base cutters if < max_suggestions and max_len < 1000 bp
+    if len(chosen) < max_suggestions and max_len < 1000:
+        tier2_pool = [
+            name
+            for name, enz in catalog.items()
+            if enz.commercial and enz.effective_site_len >= 5
+        ]
+        cands2 = _evaluate_pool(tier2_pool, "+5 bp fallback")
+        chosen = _select_diverse(chosen, cands2, max_suggestions)
+        pool_desc = f"Commercial >=6 bp + 5 bp fallback (<1000 bp)"
+
+    # Tier 3: Fallback to include 4-base cutters if still < max_suggestions and max_len < 500 bp
+    if len(chosen) < max_suggestions and max_len < 500:
+        tier3_pool = [
+            name
+            for name, enz in catalog.items()
+            if enz.commercial and enz.effective_site_len >= 4
+        ]
+        cands3 = _evaluate_pool(tier3_pool, "+4 bp fallback")
+        chosen = _select_diverse(chosen, cands3, max_suggestions)
+        pool_desc = f"Commercial >=6 bp + 5 & 4 bp fallback (<500 bp)"
+
+    return chosen, pool_desc

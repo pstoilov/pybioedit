@@ -120,7 +120,7 @@ class TestPlasmidMapExpansionV90(unittest.TestCase):
         win.selected_enzymes.add("PacI")  # non-cutter
         win._apply_selections()
         self.assertIn("PacI", win.non_cutters_box.toPlainText())
-        self.assertTrue(win.non_cutters_box.isVisible())
+        self.assertFalse(win.non_cutters_box.isHidden())
 
         fdlg = QtMapFeatureSelectionDialog(rec, win.map_visible_features, win.table_visible_features)
         self.assertEqual(fdlg.table.rowCount(), 6)

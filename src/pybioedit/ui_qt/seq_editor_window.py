@@ -948,33 +948,73 @@ class QtSequenceEditorWindow(QMainWindow):
         tb.addAction(self._track_action("view.zoom_out", zo))
 
         tb.addSeparator()
-        tb.addWidget(QLabel(" Frames:", tb))
+        self.show_frames_act = QAction("Show Frames", self)
+        self.show_frames_act.setCheckable(True)
+        self.show_frames_act.setChecked(False)
+        self.show_frames_act.setEnabled(not self.controller.record.is_toggled_protein)
+        self.show_frames_act.setToolTip("Show or hide reading-frame translation controls")
+        tb.addAction(self.show_frames_act)
+
+        # Collapsible sub-toolbar for reading frames & CDS/ORF translation (hidden by default)
+        self.addToolBarBreak()
+        self.frames_toolbar = QToolBar("Reading Frames", self)
+        self.frames_toolbar.setIconSize(QSize(16, 16))
+        self.frames_toolbar.setMovable(False)
+        self.addToolBar(self.frames_toolbar)
+        self.frames_toolbar.setVisible(False)
+
+        self.show_frames_act.toggled.connect(self.frames_toolbar.setVisible)
+        self.frames_toolbar.visibilityChanged.connect(self._sync_show_frames_action)
+
+        self.frames_toolbar.addWidget(QLabel(" Reading Frames: ", self.frames_toolbar))
         self.rf_checkboxes: dict[int, QCheckBox] = {}
         for frame_idx, lbl in ((0, "+1"), (1, "+2"), (2, "+3")):
-            chk = QCheckBox(lbl, tb)
+            chk = QCheckBox(lbl, self.frames_toolbar)
             chk.setChecked(False)
             chk.setEnabled(not self.controller.record.is_toggled_protein)
             chk.toggled.connect(
                 lambda checked, f=frame_idx: self.canvas.set_reading_frame_enabled(f, checked)
             )
             self.rf_checkboxes[frame_idx] = chk
-            tb.addWidget(chk)
+            self.frames_toolbar.addWidget(chk)
+
+        self.frames_toolbar.addSeparator()
         self.rev_rf_checkboxes: dict[int, QCheckBox] = {}
         for frame_idx, lbl in ((0, "-1"), (1, "-2"), (2, "-3")):
-            chk = QCheckBox(lbl, tb)
+            chk = QCheckBox(lbl, self.frames_toolbar)
             chk.setChecked(False)
             chk.setEnabled(not self.controller.record.is_toggled_protein)
             chk.toggled.connect(
                 lambda checked, f=frame_idx: self.canvas.set_rev_reading_frame_enabled(f, checked)
             )
             self.rev_rf_checkboxes[frame_idx] = chk
-            tb.addWidget(chk)
+            self.frames_toolbar.addWidget(chk)
 
-        self.show_ann_trans_chk = QCheckBox("Translate CDS/ORF", tb)
+        self.frames_toolbar.addSeparator()
+        self.show_ann_trans_chk = QCheckBox("Translate CDS/ORF", self.frames_toolbar)
         self.show_ann_trans_chk.setChecked(False)
         self.show_ann_trans_chk.setEnabled(not self.controller.record.is_toggled_protein)
         self.show_ann_trans_chk.toggled.connect(self.canvas.set_show_annotated_translations)
-        tb.addWidget(self.show_ann_trans_chk)
+        self.frames_toolbar.addWidget(self.show_ann_trans_chk)
+
+    def _sync_show_frames_action(self, visible: bool) -> None:
+        if hasattr(self, "show_frames_act"):
+            self.show_frames_act.blockSignals(True)
+            self.show_frames_act.setChecked(bool(visible))
+            self.show_frames_act.blockSignals(False)
+
+    def _set_all_forward_frames(self, enabled: bool) -> None:
+        for chk in self.rf_checkboxes.values():
+            chk.setChecked(bool(enabled))
+
+    def _set_all_reverse_frames(self, enabled: bool) -> None:
+        for chk in self.rev_rf_checkboxes.values():
+            chk.setChecked(bool(enabled))
+
+    def _hide_all_frames(self) -> None:
+        self._set_all_forward_frames(False)
+        self._set_all_reverse_frames(False)
+        self.show_ann_trans_chk.setChecked(False)
 
     def _on_edit_mode_changed(self, val: str) -> None:
         self.canvas.set_edit_mode(val.lower())
@@ -1138,6 +1178,39 @@ class QtSequenceEditorWindow(QMainWindow):
         menu.addAction("Select All", self._select_all)
         menu.addAction("Select to Beginning (Ctrl+Home)", self.canvas.select_to_beginning)
         menu.addAction("Select to End (Ctrl+End)", self.canvas.select_to_end)
+        if not self.controller.record.is_toggled_protein:
+            menu.addSeparator()
+            frames_menu = menu.addMenu("Show Frames")
+            for frame_idx, lbl in ((0, "+1"), (1, "+2"), (2, "+3")):
+                act = frames_menu.addAction(f"Frame {lbl}")
+                act.setCheckable(True)
+                act.setChecked(frame_idx in self.canvas.active_reading_frames)
+                act.toggled.connect(
+                    lambda checked, f=frame_idx: self.rf_checkboxes[f].setChecked(checked)
+                )
+            frames_menu.addSeparator()
+            for frame_idx, lbl in ((0, "-1"), (1, "-2"), (2, "-3")):
+                act = frames_menu.addAction(f"Frame {lbl}")
+                act.setCheckable(True)
+                act.setChecked(frame_idx in self.canvas.active_rev_reading_frames)
+                act.toggled.connect(
+                    lambda checked, f=frame_idx: self.rev_rf_checkboxes[f].setChecked(checked)
+                )
+            frames_menu.addSeparator()
+            act_cds = frames_menu.addAction("Translate CDS/ORF")
+            act_cds.setCheckable(True)
+            act_cds.setChecked(self.canvas.show_annotated_translations)
+            act_cds.toggled.connect(self.show_ann_trans_chk.setChecked)
+            frames_menu.addSeparator()
+            frames_menu.addAction("All Forward (+1, +2, +3)", lambda: self._set_all_forward_frames(True))
+            frames_menu.addAction("All Reverse (-1, -2, -3)", lambda: self._set_all_reverse_frames(True))
+            frames_menu.addAction("Hide All Frames", self._hide_all_frames)
+            frames_menu.addSeparator()
+            act_bar = frames_menu.addAction("Show Frames Toolbar")
+            act_bar.setCheckable(True)
+            act_bar.setChecked(self.frames_toolbar.isVisible())
+            act_bar.toggled.connect(self.show_frames_act.setChecked)
+
         menu.addSeparator()
         menu.addAction("Undo", self._undo)
         menu.addAction("Redo", self._redo)

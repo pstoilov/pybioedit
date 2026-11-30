@@ -45,7 +45,7 @@ class TestQtTraceBaseColorsV93(unittest.TestCase):
         dark_prefs = UserPreferences(ui_theme="BioEdit Dark", nuc_scheme="ABI Sanger")
 
         win = QtChromatogramWindow(chrom, preferences=light_prefs)
-        win.controller.change_base(0, "G")
+        win.controller.change_base_call("G", peak_idx=0)
         self.assertIn(0, win.controller.chrom.edited_indices)
         win.canvas.repaint()
 
