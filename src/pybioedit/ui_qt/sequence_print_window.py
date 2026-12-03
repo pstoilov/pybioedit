@@ -173,14 +173,18 @@ class _QtPrintPreviewCanvas(QWidget):
                 painter.fillRect(QRectF(left_x, sheet_y, sheet_w, sheet_h), QColor("#ffffff"))
                 painter.setPen(sheet_pen)
                 painter.drawRect(QRectF(left_x, sheet_y, sheet_w, sheet_h))
+                box_rect = QRectF(left_x + margin_x, sheet_y + margin_y, box_w_pt * sc, box_h_pt * sc)
                 painter.setPen(box_pen)
-                painter.drawRect(QRectF(left_x + margin_x, sheet_y + margin_y, box_w_pt * sc, box_h_pt * sc))
+                painter.drawRect(box_rect)
 
                 ox = left_x + margin_x
                 oy = sheet_y + margin_y - y_start * eff_sc
 
+                painter.save()
+                painter.setClipRect(box_rect)
+
                 for rx, ry, rw, rh, fill_hex, stroke_hex, sw in self._scene.rects:
-                    if ry + rh < y_start or ry > y_end:
+                    if ry + rh <= y_start or ry >= y_end:
                         continue
                     r = QRectF(ox + rx * eff_sc, oy + ry * eff_sc, rw * eff_sc, rh * eff_sc)
                     if fill_hex and fill_hex != "none":
@@ -193,7 +197,7 @@ class _QtPrintPreviewCanvas(QWidget):
                     if not pts:
                         continue
                     ys = [p[1] for p in pts]
-                    if max(ys) < y_start or min(ys) > y_end:
+                    if max(ys) <= y_start or min(ys) >= y_end:
                         continue
                     poly = QPolygonF([QPointF(ox + px * eff_sc, oy + py * eff_sc) for px, py in pts])
                     painter.setBrush(_col(fill_hex) if (fill_hex and fill_hex != "none") else Qt.BrushStyle.NoBrush)
@@ -205,7 +209,7 @@ class _QtPrintPreviewCanvas(QWidget):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
 
                 for lx0, ly0, lx1, ly1, stroke_hex, sw, dashed in self._scene.lines:
-                    if max(ly0, ly1) < y_start or min(ly0, ly1) > y_end:
+                    if max(ly0, ly1) <= y_start or min(ly0, ly1) >= y_end:
                         continue
                     pen = QPen(
                         _col(stroke_hex),
@@ -221,7 +225,7 @@ class _QtPrintPreviewCanvas(QWidget):
                     )
 
                 for tx, ty, txt, fsz, fill_hex, anchor, bold in self._scene.texts:
-                    if ty < y_start - 14.0 or ty > y_end + 14.0:
+                    if ty <= y_start or ty - fsz > y_end:
                         continue
                     pt_sz = max(6, int(round(fsz * eff_sc * 0.85)))
                     f = QFont("Courier New", pt_sz, QFont.Weight.Bold if bold else QFont.Weight.Normal)
@@ -236,6 +240,8 @@ class _QtPrintPreviewCanvas(QWidget):
                         painter.drawText(QRectF(px - 80, py - fsz * eff_sc, 80, h_box), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, txt)
                     else:
                         painter.drawText(QRectF(px, py - fsz * eff_sc, 400, h_box), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, txt)
+
+                painter.restore()
         finally:
             painter.end()
 
