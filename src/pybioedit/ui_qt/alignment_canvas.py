@@ -279,23 +279,37 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                     )
 
                     # Determine reference/consensus match for Identity & Dots modes
-                    ref_ch = ""
+                    is_valid_base = bool(ch_up and ch_up not in ("-", ".", " "))
                     if ref_rec is not None:
                         ref_ch = ref_rec.seq[c_idx].upper() if c_idx < len(ref_rec.seq) else ""
-                        is_match = bool(ch_up and ch_up != "-" and ch_up == ref_ch and r_idx != ref_idx)
+                        is_id_match = bool(
+                            is_valid_base
+                            and ref_ch not in ("", "-", ".", " ")
+                            and ch_up == ref_ch
+                            and r_idx != ref_idx
+                        )
+                        is_dot_match = is_id_match
                     else:
                         cons_ch = consensus[c_idx].upper() if c_idx < len(consensus) else ""
                         col_freq = freqs[c_idx] if c_idx < len(freqs) else 0.0
-                        is_match = bool(ch_up and ch_up != "-" and ch_up == cons_ch and col_freq >= thresh)
+                        matches_cons = bool(
+                            is_valid_base
+                            and cons_ch not in ("", "-", ".", " ")
+                            and ch_up == cons_ch
+                        )
+                        is_id_match = matches_cons and (col_freq >= thresh)
+                        # In Dots mode relative to the top consensus track, dot every base
+                        # matching the displayed consensus character (consistent with SVG & Tk).
+                        is_dot_match = matches_cons
 
                     disp_ch = ch
                     if shade_mode == "Identity":
-                        if is_match:
+                        if is_id_match:
                             bg_col, fg_pen = id_match_bg, id_match_pen
                         else:
                             bg_col, fg_pen = canvas_bg, name_fg_pen
                     elif shade_mode == "Dots":
-                        if is_match:
+                        if is_dot_match:
                             disp_ch = "."
                             bg_col, fg_pen = canvas_bg, dots_pen
                         else:

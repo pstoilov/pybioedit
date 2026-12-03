@@ -17,14 +17,18 @@ def compute_consensus(records: list[SequenceRecord]) -> tuple[str, list[float]]:
     cons_chars: list[str] = []
     freqs: list[float] = []
     for c in range(n_cols):
-        residues = [r.seq[c] for r in records if c < len(r) and r.seq[c] not in ("-", ".")]
+        residues = [
+            r.seq[c].upper()
+            for r in records
+            if c < len(r) and r.seq[c] not in ("-", ".", " ")
+        ]
         if not residues:
             cons_chars.append("-")
             freqs.append(0.0)
         else:
             top_res, count = Counter(residues).most_common(1)[0]
             cons_chars.append(top_res)
-            freqs.append(count / len(records))
+            freqs.append(count / len(residues))
     return "".join(cons_chars), freqs
 
 
