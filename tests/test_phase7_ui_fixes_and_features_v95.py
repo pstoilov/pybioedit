@@ -142,7 +142,7 @@ class TestUiFixesAndFeaturesV95(unittest.TestCase):
         se.canvas.repaint()
         se.controller.cursor_pos = 10
         se.canvas.select_to_beginning()
-        self.assertEqual(se.controller.selection, (0, 10))
+        self.assertEqual(se.controller.selection, (0, 9))
         se.controller.cursor_pos = 10
         se.canvas.select_to_end()
         self.assertEqual(se.controller.selection, (10, len(rec.seq) - 1))
@@ -151,7 +151,7 @@ class TestUiFixesAndFeaturesV95(unittest.TestCase):
         p3 = QtPrimer3Dialog([rec])
         p3.main_tab.selector._cursor_idx = 12
         p3.main_tab.selector.select_to_beginning()
-        self.assertEqual(p3.main_tab.selector.get_selected_1based_range(), (1, 13))
+        self.assertEqual(p3.main_tab.selector.get_selected_1based_range(), (1, 12))
         p3.main_tab.selector._cursor_idx = 12
         p3.main_tab.selector.select_to_end()
         self.assertEqual(p3.main_tab.selector.get_selected_1based_range(), (13, len(rec.seq)))

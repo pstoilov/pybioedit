@@ -147,12 +147,16 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         n = len(self.controller.record.seq)
         if n <= 0:
             return
-        cur = max(0, min(n - 1, self.controller.cursor_pos))
-        self._sel_anchor = cur
-        self.controller.selection = (0, cur)
-        self.controller.cursor_pos = 0
-        self.verticalScrollBar().setValue(0)
-        self.status_changed.emit(f'Selected 1..{cur + 1} ({cur + 1} residues)')
+        cur = max(0, min(n, self.controller.cursor_pos))
+        if cur > 0:
+            self._sel_anchor = cur
+            self.controller.selection = (0, cur - 1)
+            self.controller.cursor_pos = 0
+            self.verticalScrollBar().setValue(0)
+            self.status_changed.emit(f"Selected 1..{cur} ({cur} residues)")
+        else:
+            self.controller.selection = None
+            self.status_changed.emit("Already at beginning of sequence")
         self.viewport().update()
 
     def select_to_end(self) -> None:
@@ -601,7 +605,12 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
             anchor = self._sel_anchor if self._sel_anchor is not None else self.controller.cursor_pos
             self._sel_anchor = anchor
             self.controller.cursor_pos = idx
-            lo, hi = min(anchor, idx), max(anchor, idx)
+            if idx < anchor:
+                lo, hi = idx, anchor - 1
+            elif idx > anchor:
+                lo, hi = anchor, idx
+            else:
+                lo, hi = idx, idx
             self.controller.selection = (lo, hi)
             self.status_changed.emit(f"Selected {lo + 1}..{hi + 1} ({hi - lo + 1} residues)")
         else:
@@ -618,13 +627,62 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         pos = event.position()
         idx = self._xy_to_seq_idx(pos.x(), pos.y())
         self.controller.cursor_pos = idx
-        lo, hi = min(self._sel_anchor, idx), max(self._sel_anchor, idx)
+        if idx < self._sel_anchor:
+            lo, hi = idx, self._sel_anchor - 1
+        elif idx > self._sel_anchor:
+            lo, hi = self._sel_anchor, idx
+        else:
+            lo, hi = idx, idx
         self.controller.selection = (lo, hi)
         self.status_changed.emit(f"Selected {lo + 1}..{hi + 1} ({hi - lo + 1} residues)")
         self.viewport().update()
 
     def mouseReleaseEvent(self, _event: QMouseEvent) -> None:
         self._dragging = False
+
+    def insert_text_with_feature_prompt(self, text: str, overwrite: bool = False) -> bool:
+        """Insert text into sequence, prompting Split vs Extend if inserting into an annotated feature."""
+        clean = "".join(ch for ch in (text or "") if not ch.isspace())
+        if not clean:
+            return False
+        sel = self.controller.normalized_selection()
+        mode = "extend"
+        if not (overwrite and sel is None):
+            ins_pos = sel[0] if sel is not None else max(0, min(self.controller.cursor_pos, len(self.controller.record.seq)))
+            if sel is None:
+                spanning = self.controller.annotations_spanning_insert_pos(ins_pos)
+            else:
+                lo, hi = sel
+                n = len(self.controller.record.seq)
+                spanning = [
+                    idx
+                    for idx, ann in enumerate(self.controller.record.annotations)
+                    if any(s <= lo and e > hi + 1 for s, e in ann.resolved_segments(n))
+                ]
+            if spanning:
+                names = ", ".join(self.controller.record.annotations[i].label for i in spanning[:4])
+                if len(spanning) > 4:
+                    names += f" (+{len(spanning) - 4} more)"
+                box = QMessageBox(self)
+                box.setWindowTitle("Inserting Into Annotated Feature")
+                box.setIcon(QMessageBox.Icon.Question)
+                box.setText(
+                    f"You are inserting {len(clean)} base(s) inside annotated feature(s): {names}."
+                )
+                box.setInformativeText(
+                    "Do you want to split the feature into two halves separated by the inserted sequence, "
+                    "or extend the feature to include the inserted bases?"
+                )
+                split_btn = box.addButton("Split Feature", QMessageBox.ButtonRole.AcceptRole)
+                extend_btn = box.addButton("Extend Feature", QMessageBox.ButtonRole.ActionRole)
+                cancel_btn = box.addButton(QMessageBox.StandardButton.Cancel)
+                box.setDefaultButton(extend_btn)
+                box.exec()
+                clicked = box.clickedButton()
+                if clicked == cancel_btn:
+                    return False
+                mode = "split" if clicked == split_btn else "extend"
+        return self.controller.insert_text(clean, overwrite=overwrite, interior_feature_mode=mode)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
@@ -663,7 +721,7 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
             return
         if ctrl and key == Qt.Key.Key_V:
             raw = QApplication.clipboard().text()
-            if raw and self.controller.insert_text(raw, overwrite=(self.edit_mode == "overwrite")):
+            if raw and self.insert_text_with_feature_prompt(raw, overwrite=(self.edit_mode == "overwrite")):
                 self._sync_scrollbars()
                 self.viewport().update()
             return
@@ -691,11 +749,20 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
 
             if shift and n > 0:
                 if self._sel_anchor is None or self.controller.selection is None:
-                    self._sel_anchor = min(n - 1, old_pos)
+                    self._sel_anchor = min(n, old_pos)
                 self.controller.cursor_pos = min(n - 1, new_pos)
-                lo, hi = min(self._sel_anchor, self.controller.cursor_pos), max(self._sel_anchor, self.controller.cursor_pos)
-                self.controller.selection = (lo, hi)
-                self.status_changed.emit(f"Selected {lo + 1}..{hi + 1} ({hi - lo + 1} residues)")
+                cur_p = self.controller.cursor_pos
+                if cur_p < self._sel_anchor:
+                    lo, hi = cur_p, self._sel_anchor - 1
+                    self.controller.selection = (lo, hi)
+                    self.status_changed.emit(f"Selected {lo + 1}..{hi + 1} ({hi - lo + 1} residues)")
+                elif cur_p > self._sel_anchor:
+                    lo, hi = self._sel_anchor, cur_p
+                    self.controller.selection = (lo, hi)
+                    self.status_changed.emit(f"Selected {lo + 1}..{hi + 1} ({hi - lo + 1} residues)")
+                else:
+                    self.controller.selection = None
+                    self.status_changed.emit(f"Cursor at 1-based position {cur_p + 1}")
             else:
                 self._sel_anchor = new_pos
                 self.controller.cursor_pos = new_pos
@@ -713,7 +780,7 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         else:
             txt = event.text()
             if txt and len(txt) == 1 and (txt.isalpha() or txt in "-.*"):
-                self.controller.insert_text(txt.upper(), overwrite=(self.edit_mode == "overwrite"))
+                self.insert_text_with_feature_prompt(txt.upper(), overwrite=(self.edit_mode == "overwrite"))
             else:
                 super().keyPressEvent(event)
                 return
@@ -756,9 +823,14 @@ class QtAnnotationDialog(QDialog):
         form.addRow("Category:", self.cat_cb)
 
         self.strand_cb = QComboBox(self)
-        self.strand_cb.addItems(["+", "-"])
-        self.strand_cb.setCurrentText(initial.strand if (initial and initial.strand in ("+", "-")) else "+")
-        form.addRow("Strand:", self.strand_cb)
+        self.strand_cb.addItems(["+", "-", "*"])
+        if initial is None:
+            self.strand_cb.setCurrentText("+")
+        elif initial.strand in ("+", "-"):
+            self.strand_cb.setCurrentText(initial.strand)
+        else:
+            self.strand_cb.setCurrentText("*")
+        form.addRow("Strand (+, -, * none):", self.strand_cb)
 
         coord_row = QHBoxLayout()
         self.start_sb = QSpinBox(self)
@@ -827,7 +899,7 @@ class QtAnnotationDialog(QDialog):
             end=e1,
             category=self.cat_cb.currentText().strip() or "Misc",
             color=self.color_ed.text().strip() or "#1565c0",
-            strand=self.strand_cb.currentText(),
+            strand=(self.strand_cb.currentText() if self.strand_cb.currentText() in ("+", "-") else None),
             segments=[(s1, e1)],
             notes=self.notes_ed.text().strip(),
         )
@@ -1052,7 +1124,7 @@ class QtSequenceEditorWindow(QMainWindow):
 
     def _paste(self) -> None:
         raw = QApplication.clipboard().text()
-        if raw and self.controller.insert_text(raw, overwrite=(self.canvas.edit_mode == "overwrite")):
+        if raw and self.canvas.insert_text_with_feature_prompt(raw, overwrite=(self.canvas.edit_mode == "overwrite")):
             self.canvas._sync_scrollbars()
             self.canvas.viewport().update()
 

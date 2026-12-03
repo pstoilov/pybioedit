@@ -12,7 +12,7 @@ from PySide6.QtGui import (
     QPainter,
     QPen,
 )
-from PySide6.QtWidgets import QAbstractScrollArea, QToolTip
+from PySide6.QtWidgets import QAbstractScrollArea, QScrollBar, QStyle, QToolTip
 
 from ..config.preferences import UserPreferences
 from ..controllers import AlignmentController
@@ -54,7 +54,32 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.viewport().setAutoFillBackground(False)
         self.viewport().setMouseTracking(True)
+
+        # Separate horizontal scrollbars: one for sequence names, one for sequence columns
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._hbar_extent: int = max(14, self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent))
+        self.setViewportMargins(0, 0, 0, self._hbar_extent)
+
+        self.name_hbar = QScrollBar(Qt.Orientation.Horizontal, self)
+        self.seq_hbar = QScrollBar(Qt.Orientation.Horizontal, self)
+        self.name_hbar.valueChanged.connect(lambda _v: self.viewport().update())
+        self.seq_hbar.valueChanged.connect(lambda _v: self.viewport().update())
+        self._position_hbars()
         self._sync_scrollbars()
+
+    def horizontalScrollBar(self) -> QScrollBar:
+        """Return the sequence-pane horizontal scrollbar."""
+        return self.seq_hbar
+
+    def _position_hbars(self) -> None:
+        cr = self.contentsRect()
+        vbar_w = self.verticalScrollBar().sizeHint().width() if self.verticalScrollBar().isVisible() else 0
+        avail_w = max(1, cr.width() - vbar_w)
+        y_bar = cr.bottom() - self._hbar_extent + 1
+        nw = max(40, min(self.name_col_w, avail_w - 40))
+        sw = max(1, avail_w - nw)
+        self.name_hbar.setGeometry(cr.left(), y_bar, nw, self._hbar_extent)
+        self.seq_hbar.setGeometry(cr.left() + nw, y_bar, sw, self._hbar_extent)
 
     def ensure_cell_visible(self, row: int, col: int) -> None:
         hbar = self.horizontalScrollBar()
@@ -71,11 +96,15 @@ class QtAlignmentCanvas(QAbstractScrollArea):
             return
         rows = sorted(self.controller.selected_rows) if self.controller.selected_rows else [self.controller.cursor_row]
         r0, r1 = rows[0], rows[-1]
-        cur_c = max(0, min(max(0, self.controller.max_cols - 1), self.controller.cursor_col))
-        self.controller.block_selection = (r0, r1, 0, cur_c)
-        self.controller.cursor_col = 0
-        self.ensure_cell_visible(self.controller.cursor_row, 0)
-        self.status_changed.emit(f'Selected columns 1..{cur_c + 1}')
+        cur_c = max(0, min(self.controller.max_cols, self.controller.cursor_col))
+        if cur_c > 0:
+            self.controller.block_selection = (r0, r1, 0, cur_c - 1)
+            self.controller.cursor_col = 0
+            self.ensure_cell_visible(self.controller.cursor_row, 0)
+            self.status_changed.emit(f"Selected columns 1..{cur_c}")
+        else:
+            self.controller.block_selection = None
+            self.status_changed.emit("Already at beginning of sequence")
         self.viewport().update()
 
     def select_to_end(self) -> None:
@@ -142,6 +171,20 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         hbar.setPageStep(vis_cols)
         vbar.setRange(0, max(0, total_rows - vis_rows))
         vbar.setPageStep(vis_rows)
+
+        ui_font = QFont()
+        ui_font.setPointSize(max(8, min(16, int(round(self.font_size * 0.85)))))
+        ui_fm = QFontMetricsF(ui_font)
+        max_name_px = 0
+        for r_idx, rec in enumerate(self.controller.records):
+            prefix = "[L] " if rec.locked else ""
+            ref_tag = "* " if self.controller.reference_row == r_idx else ""
+            ann_tag = f" [{len(rec.annotations)}]" if rec.annotations else ""
+            full_label = f"{ref_tag}{prefix}{rec.name}{ann_tag}"
+            max_name_px = max(max_name_px, int(ui_fm.horizontalAdvance(full_label)) + 20)
+        self.name_hbar.setRange(0, max(0, max_name_px - self.name_col_w))
+        self.name_hbar.setPageStep(max(20, self.name_col_w))
+        self._position_hbars()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -236,23 +279,37 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                     )
 
                     # Determine reference/consensus match for Identity & Dots modes
-                    ref_ch = ""
+                    is_valid_base = bool(ch_up and ch_up not in ("-", ".", " "))
                     if ref_rec is not None:
                         ref_ch = ref_rec.seq[c_idx].upper() if c_idx < len(ref_rec.seq) else ""
-                        is_match = bool(ch_up and ch_up != "-" and ch_up == ref_ch and r_idx != ref_idx)
+                        is_id_match = bool(
+                            is_valid_base
+                            and ref_ch not in ("", "-", ".", " ")
+                            and ch_up == ref_ch
+                            and r_idx != ref_idx
+                        )
+                        is_dot_match = is_id_match
                     else:
                         cons_ch = consensus[c_idx].upper() if c_idx < len(consensus) else ""
                         col_freq = freqs[c_idx] if c_idx < len(freqs) else 0.0
-                        is_match = bool(ch_up and ch_up != "-" and ch_up == cons_ch and col_freq >= thresh)
+                        matches_cons = bool(
+                            is_valid_base
+                            and cons_ch not in ("", "-", ".", " ")
+                            and ch_up == cons_ch
+                        )
+                        is_id_match = matches_cons and (col_freq >= thresh)
+                        # In Dots mode relative to the top consensus track, dot every base
+                        # matching the displayed consensus character (consistent with SVG & Tk).
+                        is_dot_match = matches_cons
 
                     disp_ch = ch
                     if shade_mode == "Identity":
-                        if is_match:
+                        if is_id_match:
                             bg_col, fg_pen = id_match_bg, id_match_pen
                         else:
                             bg_col, fg_pen = canvas_bg, name_fg_pen
                     elif shade_mode == "Dots":
-                        if is_match:
+                        if is_dot_match:
                             disp_ch = "."
                             bg_col, fg_pen = canvas_bg, dots_pen
                         else:
@@ -274,8 +331,9 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                             painter.setPen(cursor_pen)
                             painter.drawRect(cell_rect.adjusted(1, 1, -1, -1))
                         else:
-                            painter.setPen(cursor_pen)
-                            painter.drawLine(int(x0), int(y0 + 1), int(x0), int(y0 + eff_h - 1))
+                            painter.setPen(QPen(cursor_pen.color(), 2.5))
+                            cx = int(x0) + (2 if c_idx == scroll_x else 0)
+                            painter.drawLine(cx, int(y0 + 1), cx, int(y0 + eff_h - 1))
 
             # Draw cursor if positioned right after the last column (end-of-row insertion)
             cur_r = self.controller.cursor_row
@@ -337,13 +395,16 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                 ref_tag = "* " if ref_idx == r_idx else ""
                 ann_tag = f" [{len(rec.annotations)}]" if rec.annotations else ""
                 full_label = f"{ref_tag}{prefix}{rec.name}{ann_tag}"
-                elided = ui_fm.elidedText(full_label, Qt.TextElideMode.ElideRight, max(16.0, self.name_col_w - 14.0))
+                name_scroll_x = self.name_hbar.value()
+                painter.save()
+                painter.setClipRect(name_rect.adjusted(4, 0, -4, 0))
                 painter.setPen(locked_pen if rec.locked else name_fg_pen)
                 painter.drawText(
-                    name_rect.adjusted(8, 0, -6, 0),
+                    QRectF(8.0 - name_scroll_x, y0, max(self.name_col_w, ui_fm.horizontalAdvance(full_label) + 24.0), eff_h),
                     Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                    elided,
+                    full_label,
                 )
+                painter.restore()
 
             # Top-left corner header
             corner_rect = QRectF(0, 0, self.name_col_w, self.header_h)
@@ -431,11 +492,17 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                 ar, ac = self.controller.block_drag_anchor
                 self.controller.cursor_row = row
                 self.controller.cursor_col = col
+                if col < ac:
+                    c0, c1 = col, ac - 1
+                elif col > ac:
+                    c0, c1 = ac, col
+                else:
+                    c0, c1 = ac, ac
                 self.controller.block_selection = (
                     min(ar, row),
                     max(ar, row),
-                    min(ac, col),
-                    max(ac, col),
+                    c0,
+                    c1,
                 )
                 self.viewport().update()
             return
