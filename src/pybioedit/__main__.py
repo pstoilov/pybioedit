@@ -22,7 +22,7 @@ def _launch_tk(files: list[str]) -> int:
         ext = os.path.splitext(path)[1].lower()
         if ext in (".ab1", ".abi", ".scf"):
             if not session.windows:
-                session.new_window(load_demo=True)
+                session.new_window(load_demo=False)
                 opened_any_alignment = True
             chrom = load_chromatogram_file(path)
             ChromatogramWindow(session.windows[-1], chrom)
@@ -33,7 +33,7 @@ def _launch_tk(files: list[str]) -> int:
                 opened_any_alignment = True
 
     if not opened_any_alignment:
-        session.new_window(load_demo=True)
+        session.new_window(load_demo=False)
 
     session.mainloop()
     return 0

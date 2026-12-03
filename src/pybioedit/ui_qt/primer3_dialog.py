@@ -307,10 +307,13 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
         n = len(self._seq_str)
         if n == 0:
             return
-        cur = max(0, min(n - 1, self._cursor_idx))
-        self._sel_anchor = cur
-        self._sel_range = (0, cur)
-        self._cursor_idx = 0
+        cur = max(0, min(n, self._cursor_idx))
+        if cur > 0:
+            self._sel_anchor = cur
+            self._sel_range = (0, cur - 1)
+            self._cursor_idx = 0
+        else:
+            self._sel_range = None
         self.viewport().update()
 
     def select_to_end(self) -> None:
@@ -359,7 +362,12 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
         idx = self._xy_to_idx(event.position().x(), event.position().y())
         if idx is not None:
             self._cursor_idx = idx
-            self._sel_range = (min(self._sel_anchor, idx), max(self._sel_anchor, idx))
+            if idx < self._sel_anchor:
+                self._sel_range = (idx, self._sel_anchor - 1)
+            elif idx > self._sel_anchor:
+                self._sel_range = (self._sel_anchor, idx)
+            else:
+                self._sel_range = (idx, idx)
             self.viewport().update()
 
     def mouseReleaseEvent(self, _event: QMouseEvent) -> None:

@@ -96,11 +96,21 @@ class AlignmentController:
         new_c = max(0, min(max_c, self.cursor_col + d_col))
         self.cursor_row = new_r
         self.cursor_col = new_c
+        if new_c < anchor_c:
+            # Right-to-left selection excludes the base to the right of the anchor cursor
+            c0, c1 = new_c, anchor_c - 1
+        elif new_c > anchor_c:
+            c0, c1 = anchor_c, new_c
+        else:
+            if new_r == anchor_r and d_col != 0:
+                self.block_selection = None
+                return None
+            c0, c1 = anchor_c, anchor_c
         self.block_selection = (
             min(anchor_r, new_r),
             max(anchor_r, new_r),
-            min(anchor_c, new_c),
-            max(anchor_c, new_c),
+            c0,
+            c1,
         )
         return self.block_selection
 

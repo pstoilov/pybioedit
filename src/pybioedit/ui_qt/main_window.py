@@ -149,7 +149,7 @@ class QtMainWindow(QMainWindow):
         super().__init__()
         self.preferences = preferences or load_preferences()
         self.current_file = current_file
-        self.controller = AlignmentController(records=records if records is not None else _demo_records())
+        self.controller = AlignmentController(records=list(records) if records is not None else [])
         self._child_windows: list[QWidget] = []
 
         self.canvas = QtAlignmentCanvas(self.controller, self.preferences, parent=self)
@@ -228,7 +228,6 @@ class QtMainWindow(QMainWindow):
         file_m.addAction("Import Sequences into Current Window...", self.import_sequences)
         file_m.addSeparator()
         file_m.addAction(self._actions["tool.trace"])
-        file_m.addAction("Open Demo Sanger Trace", self.open_demo_trace)
         file_m.addSeparator()
         file_m.addAction(self._actions["file.save"])
         file_m.addAction("Save As...", self.save_file_as)

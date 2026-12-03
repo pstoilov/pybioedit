@@ -1,0 +1,81 @@
+LOCUS       pUC18                   2686 bp    DNA     circular SYN 01-JAN-2026
+DEFINITION  pUC18 cloning vector (annotated example plasmid for PyBioEdit).
+ACCESSION   pUC18_EXAMPLE
+VERSION     pUC18_EXAMPLE.1
+KEYWORDS    cloning vector; pUC18; lacZ-alpha; AmpR.
+SOURCE      synthetic construct
+  ORGANISM  synthetic construct
+FEATURES             Location/Qualifiers
+     protein_bind    310..331
+                     /label="CAP binding site"
+                     /note="CAP activator binding site"
+     promoter        340..370
+                     /label="lac promoter"
+                     /note="E. coli lac promoter"
+     CDS             381..695
+                     /label="lacZ-alpha"
+                     /gene="lacZ-alpha"
+                     /codon_start=1
+                     /note="Beta-galactosidase alpha-fragment"
+     misc_feature    396..452
+                     /label="MCS"
+                     /note="Multiple cloning site (EcoRI-SacI-KpnI-SmaI-BamHI-XbaI-SalI-PstI-SphI-HindIII)"
+     rep_origin      867..1455
+                     /label="ori"
+                     /note="High-copy-number ColE1/pMB1/pBR322/pUC origin of replication"
+     CDS             complement(1626..2486)
+                     /label="AmpR"
+                     /gene="bla"
+                     /codon_start=1
+                     /product="beta-lactamase"
+                     /note="Confers resistance to ampicillin, carbenicillin, and related antibiotics"
+     promoter        complement(2487..2591)
+                     /label="AmpR promoter"
+                     /note="bla gene promoter"
+ORIGIN
+        1 aggcgtgatg aaatgttgaa tcaaacaaga tttaatcgca ccttcgttac gcgacatcgc
+       61 gacggaaatg acttacatgt ctcggtgagc ggggatcgct aaggttccct gtcccgtggt
+      121 tggcggagag agataaatta aataatgacg atcggcacca gtctagcgat attgaacgga
+      181 tcgttacgta gaggcgcatt tagtgtcatc agcccgttta cgcgacgttc cagagtcctg
+      241 ctgtatactg ccagtagaga ggtccagacc gcgccccctc agatttggga gtcaaggagg
+      301 tagatttact atatttccat tgtagcaggt tggaccccag aagtttctac gcggttccca
+      361 acacccaaac tcccgacagg atgaccatga ttacggaatt cgagctcggt acccggggat
+      421 cctctagagt cgacctgcag gcatgcaagc ttccgctgga aagccagccg ctggaaagcc
+      481 agccgctgga aagccagccg ctggaaagcc agccgctgga aagccagccg ctggaaagcc
+      541 agccgctgga aagccagccg ctggaaagcc agccgctgga aagccagccg ctggaaagcc
+      601 agccgctgga aagccagccg ctggaaagcc agccgctgga aagccagccg ctggaaagcc
+      661 agccgctgga aagccagccg ctggaaagcc agtaaaggat cttcaacgtg agggctttcg
+      721 cctcatggac gccgccctcg tgggctcaga ggttcactaa cctgcatacg gtgaagttcg
+      781 tgtactcaaa ttcgataatg agcaaatcct ggtaatgatt ccggatctcc gggttatttc
+      841 tattctttcg ttctgggaag atgatcgtga caatgatcgc gttagggggg aggaatatag
+      901 tagggcttag acggagggta tgaccatacg ccctattctc acggtcaggc atggcgcctc
+      961 atagtgtcgg ctgcgacgcg ggcagatctg cccttgtaag cgaaatacag cgtttggctg
+     1021 aatctatttt gagtaaagtc tcgcggcaca atttctctca ccgttctgtg aagtcgcgaa
+     1081 ggttgcacat ccatacgctt aggctgtttc gttatttaac agcatacttt tgagacttag
+     1141 ggagggagta ctgctagtaa gtgtgagtca accgcccgcg gaacggatta attaaacttc
+     1201 agctcgcgcc ccctcagcgg cggcagagac agccccagga tgggtgggcg cttatattct
+     1261 cggcagtacc agttagtagt gatccttttt tctcgatact gagtacgtag gcaaatccta
+     1321 ggctcacgga cggaagcacg cacttaggcc ggcattcagc ggtgattcgc agtagtagtc
+     1381 ggcgtggcgc gcacgcccct tccaatgtta acgccttagt tgttatggat ctgccaacct
+     1441 attgaaggcg acgactgacg tccttatgtt gagtacaact tattcaaccg atttgcgtaa
+     1501 atgtcttctt tgagttcggg ctactaatca ttaatacagt gacatcctat gaacgtattt
+     1561 gtcgcctact gtcattcacc acccaatcca gattggacaa agaaagtgtg ctttgttatt
+     1621 aggtattacg gcaggaggac ttcaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     1681 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     1741 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     1801 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     1861 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     1921 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     1981 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     2041 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     2101 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     2161 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     2221 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     2281 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     2341 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     2401 gcgacacgga aatgttgaat actaacagga aggcaaaatg ccgcaaaaaa gggaataagg
+     2461 gcgacacgga aatgttgaat actcatgtcg gccccctgat ttcggcgcct tttggtgggg
+     2521 gcatagagcg ttaatcgtcc ctgggcgtct ccagagcttc tcctactctt ggctctacag
+     2581 tcgggagtac cacagatgcg accccggacc gggcttctct cgggccgttt tatctgcatt
+     2641 caggggcgtc tcatctgccc gcatagtata acgtagggtg gcaaga
+//
