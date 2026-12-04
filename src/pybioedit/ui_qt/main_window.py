@@ -55,11 +55,19 @@ class _AlignerWorker(QThread):
     finished_ok = Signal()
     failed = Signal(str)
 
-    def __init__(self, tool_name: str, records: list[SequenceRecord], configured_path: str = "", parent=None):
+    def __init__(
+        self,
+        tool_name: str,
+        records: list[SequenceRecord],
+        configured_path: str = "",
+        muscle_options=None,
+        parent=None,
+    ):
         super().__init__(parent)
         self.tool_name = tool_name
         self.records = [r.clone() for r in records]
         self.configured_path = configured_path
+        self.muscle_options = muscle_options
         self.aligned_records: list[SequenceRecord] = []
 
     def run(self) -> None:
@@ -72,7 +80,9 @@ class _AlignerWorker(QThread):
                     f"Could not locate '{self.tool_name}' executable. "
                     "Configure its path in Edit -> Preferences -> External Tools & APIs."
                 )
-            self.aligned_records = run_cli_aligner(self.records, exe)
+            self.aligned_records = run_cli_aligner(
+                self.records, exe, muscle_options=self.muscle_options
+            )
             self.finished_ok.emit()
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -299,15 +309,13 @@ class QtMainWindow(QMainWindow):
         seq_m.addAction("Sort by Residue at Cursor Column", self.sort_by_cursor_col)
 
         tools_m = mb.addMenu("&Tools")
-        tools_m.addAction("Align with MAFFT (Local CLI)", lambda: self.run_local_aligner("mafft"))
-        tools_m.addAction("Align with MUSCLE (Local CLI)", lambda: self.run_local_aligner("muscle"))
-        tools_m.addAction("Align with Clustal Omega (Local CLI)", lambda: self.run_local_aligner("clustalo"))
+        tools_m.addAction("Align with MUSCLE v5...", self.open_muscle_dialog)
+        tools_m.addAction("Align with MAFFT (User-Installed)...", lambda: self.run_local_aligner("mafft"))
         tools_m.addSeparator()
         tools_m.addAction("Positional Entropy (Hx) Plot...", self.open_entropy_plot)
         tools_m.addSeparator()
-        tools_m.addAction("Local BLAST+ Search...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"))
+        tools_m.addAction("Local BLAST+ Search (User-Installed)...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"))
         tools_m.addAction(self._actions["seq.primers"])
-        tools_m.addAction("Auto-Annotate Plasmid (pLannotate)...", lambda: self.run_tool_dialog("plannotate", "Auto-Annotate Plasmid (pLannotate)"))
         tools_m.addAction(self._actions["tool.blast"])
         tools_m.addAction(self._actions["tool.ucsc"])
         tools_m.addSeparator()
@@ -466,7 +474,6 @@ class QtMainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("Design PCR Primers (Primer3)...", self.open_primer3_dialog)
         menu.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
-        menu.addAction("Auto-Annotate Plasmid (pLannotate)...", lambda: self.run_tool_dialog("plannotate", "Auto-Annotate Plasmid (pLannotate)"))
         menu.addAction("NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"))
         menu.exec(global_pos)
 
@@ -1082,13 +1089,31 @@ class QtMainWindow(QMainWindow):
         dlg.show()
         self._child_windows.append(dlg)
 
-    def run_local_aligner(self, tool_name: str) -> None:
+    def open_muscle_dialog(self) -> None:
+        if len(self.controller.records) < 2:
+            QMessageBox.information(self, "MUSCLE v5", "Need at least 2 sequences to align.")
+            return
+        from .aligner_dialog import QtMuscleAlignDialog
+
+        cfg_path = self.preferences.get_tool_path("muscle")
+        exe = find_aligner_executable("muscle", configured_path=cfg_path)
+        dlg = QtMuscleAlignDialog(len(self.controller.records), executable_path=exe, parent=self)
+        if dlg.exec() == QtMuscleAlignDialog.DialogCode.Accepted and dlg.result_options is not None:
+            self.run_local_aligner("muscle", muscle_options=dlg.result_options)
+
+    def run_local_aligner(self, tool_name: str, muscle_options=None) -> None:
         if len(self.controller.records) < 2:
             QMessageBox.information(self, "Aligner", "Need at least 2 sequences to align.")
             return
         cfg_path = self.preferences.get_tool_path(tool_name)
         self.statusBar().showMessage(f"Running {tool_name}...")
-        worker = _AlignerWorker(tool_name, self.controller.records, configured_path=cfg_path, parent=self)
+        worker = _AlignerWorker(
+            tool_name,
+            self.controller.records,
+            configured_path=cfg_path,
+            muscle_options=muscle_options,
+            parent=self,
+        )
         self._aligner_worker = worker
 
         def _done() -> None:

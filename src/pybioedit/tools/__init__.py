@@ -1,6 +1,13 @@
 """Unified third-party local CLI and remote web API tool plugins."""
 
-from .aligners import MultipleAlignerTool, find_aligner_executable, get_external_bin_dir, run_cli_aligner
+from .aligners import (
+    MafftOptions,
+    MultipleAlignerTool,
+    MuscleOptions,
+    find_aligner_executable,
+    get_external_bin_dir,
+    run_cli_aligner,
+)
 from .contig_assembler import (
     assemble_contigs,
     build_consensus_from_aligned_records,
@@ -72,7 +79,9 @@ __all__ = [
     "fetch_ncbi_subject_record",
     "fetch_ncbi_subject_records",
     "parse_blast_xml_hsp_details",
+    "MafftOptions",
     "MultipleAlignerTool",
+    "MuscleOptions",
     "NcbiBlastOnlineTool",
     "PlannotateTool",
     "Primer3Config",
