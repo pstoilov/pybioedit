@@ -62,6 +62,14 @@ from .map_layout import (
     build_linear_map_layout,
     filter_restriction_sites,
 )
+from .search import (
+    SEARCH_MODE_LABELS,
+    SearchMatch,
+    SearchMode,
+    iupac_to_regex,
+    reverse_complement_iupac,
+    search_records,
+)
 from .sequence import (
     COMMON_RESTRICTION_ENZYMES,
     MoleculeType,
@@ -128,7 +136,13 @@ __all__ = [
     "compute_annotated_translations",
     "RestrictionSite",
     "SequenceAnnotation",
+    "SEARCH_MODE_LABELS",
+    "SearchMatch",
+    "SearchMode",
     "SequenceRecord",
+    "iupac_to_regex",
+    "reverse_complement_iupac",
+    "search_records",
     "StrandednessType",
     "TopologyType",
     "build_circular_map_layout",

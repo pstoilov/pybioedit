@@ -51,6 +51,9 @@ EXT_TO_FORMAT: dict[str, str] = {
 }
 
 
+ANNOTATION_CAPABLE_FORMATS: frozenset[str] = frozenset({"genbank", "embl", "snapgene"})
+
+
 def detect_file_format(path: str | Path) -> str:
     """Infer normalized format identifier from file extension (handling optional .gz suffix)."""
     p = Path(path)
@@ -60,6 +63,16 @@ def detect_file_format(path: str | Path) -> str:
     if suffixes and suffixes[-1] in EXT_TO_FORMAT:
         return EXT_TO_FORMAT[suffixes[-1]]
     return "fasta"
+
+
+def format_supports_annotations(fmt_or_path: str | Path) -> bool:
+    """Return True if the given format identifier or file path supports storing feature annotations."""
+    s = str(fmt_or_path).strip().lower()
+    if s in ANNOTATION_CAPABLE_FORMATS:
+        return True
+    if "." in s or "/" in s or "\\" in s:
+        return detect_file_format(fmt_or_path) in ANNOTATION_CAPABLE_FORMATS
+    return False
 
 
 def biopython_to_pybioedit(bio_rec) -> SequenceRecord:

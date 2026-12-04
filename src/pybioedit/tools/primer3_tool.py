@@ -18,6 +18,7 @@ from .primer3_config import (
     PRIMER3_RESULT_COLUMNS,
     Primer3Config,
     build_boulder_io,
+    extract_primer3_stats,
     extract_primers_from_primer3_dict,
     parse_boulder_output,
     sanitize_dna_seq,
@@ -198,13 +199,22 @@ class Primer3Tool(BaseLocalTool):
         anns, rows = extract_primers_from_primer3_dict(
             raw_res, rec.name, num_return=cfg.primer_num_return, cfg=cfg
         )
+        p3_stats = extract_primer3_stats(
+            raw_res, num_return=cfg.primer_num_return, cfg=cfg
+        )
+        summary_msg = (
+            f"Designed {len(rows)} primer/probe set(s) for {rec.name}."
+            if rows
+            else f"No primer pairs met the current constraints for {rec.name} — see Primer3 Explain below."
+        )
         return ToolJobResult(
             tool_id=self.tool_id,
             success=True,
-            summary=f"Designed {len(rows)} primer pair(s) for {rec.name}.",
+            summary=summary_msg,
             added_annotations={rec.name: anns} if anns else {},
             columns=list(PRIMER3_RESULT_COLUMNS),
             tabular_rows=rows,
+            metadata={"primer3_stats": p3_stats},
         )
 
     def execute_in_workdir(
@@ -246,13 +256,22 @@ class Primer3Tool(BaseLocalTool):
         anns, rows = extract_primers_from_primer3_dict(
             parsed, rec.name, num_return=cfg.primer_num_return, cfg=cfg
         )
+        p3_stats = extract_primer3_stats(
+            parsed, num_return=cfg.primer_num_return, cfg=cfg
+        )
+        summary_msg = (
+            f"Designed {len(rows)} primer/probe set(s) for {rec.name}."
+            if rows
+            else f"No primer pairs met the current constraints for {rec.name} — see Primer3 Explain below."
+        )
         return ToolJobResult(
             tool_id=self.tool_id,
             success=True,
-            summary=f"Designed {len(rows)} primer pair(s) for {rec.name}.",
+            summary=summary_msg,
             added_annotations={rec.name: anns} if anns else {},
             columns=list(PRIMER3_RESULT_COLUMNS),
             tabular_rows=rows,
             raw_stdout=out,
             raw_stderr=err,
+            metadata={"primer3_stats": p3_stats},
         )

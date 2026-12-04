@@ -41,6 +41,7 @@ class ToolJobResult:
     tabular_rows: list[tuple[Any, ...]] = field(default_factory=list)
     raw_stdout: str = ""
     raw_stderr: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class ToolCancelledError(RuntimeError):

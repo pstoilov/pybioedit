@@ -11,9 +11,11 @@ from .alignment_io import (
     render_alignment_svg,
 )
 from .registry import (
+    ANNOTATION_CAPABLE_FORMATS,
     HAS_BIOPYTHON,
     biopython_to_pybioedit,
     detect_file_format,
+    format_supports_annotations,
     format_embl,
     format_fastq,
     format_nexus,
@@ -44,6 +46,7 @@ from .sequence_export import (
 )
 
 __all__ = [
+    "ANNOTATION_CAPABLE_FORMATS",
     "HAS_BIOPYTHON",
     "PAGE_PRESETS_PT",
     "PageSetup",
@@ -52,6 +55,7 @@ __all__ = [
     "compute_box_residues_per_line",
     "compute_page_count",
     "detect_file_format",
+    "format_supports_annotations",
     "export_annotated_sequence_graphic",
     "format_clustal",
     "format_embl",

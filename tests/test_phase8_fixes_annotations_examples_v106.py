@@ -135,5 +135,75 @@ class TestFixesAnnotationsExamplesV106(unittest.TestCase):
         self.assertIsNotNone(app)
 
 
+    def test_compute_consensus_tiled_contig_coverage_and_dots_mode_source(self) -> None:
+        from pybioedit.models.analysis import compute_consensus
+
+        # Simulate a tiled contig alignment (5 reads + 1 consensus, low per-column coverage)
+        recs = [
+            SequenceRecord.from_str("Consensus", "ACGTACGTAC"),
+            SequenceRecord.from_str("Read1",     "ACGT------"),
+            SequenceRecord.from_str("Read2",     "--GTAC----"),
+            SequenceRecord.from_str("Read3",     "----ACGT--"),
+            SequenceRecord.from_str("Read4",     "------GTAC"),
+            SequenceRecord.from_str("Read5",     "-------TAC"),
+        ]
+        cons, freqs = compute_consensus(recs)
+        self.assertEqual(cons, "ACGTACGTAC")
+        # Every column has 100% agreement among non-gap bases covering that column
+        for f in freqs:
+            self.assertAlmostEqual(f, 1.0)
+
+        # Verify QtAlignmentCanvas decouples Dots match from threshold gating
+        root = Path(__file__).resolve().parents[1]
+        ac_src = (root / "src" / "pybioedit" / "ui_qt" / "alignment_canvas.py").read_text(encoding="utf-8")
+        self.assertIn("is_dot_match = matches_cons", ac_src)
+        self.assertIn("if is_dot_match:", ac_src)
+
+    def test_annotation_save_defaults_and_warning_wiring_v109(self) -> None:
+        from pybioedit.io import ANNOTATION_CAPABLE_FORMATS, format_supports_annotations
+
+        self.assertIn("genbank", ANNOTATION_CAPABLE_FORMATS)
+        self.assertTrue(format_supports_annotations("genbank"))
+        self.assertTrue(format_supports_annotations("plasmid.gb"))
+        self.assertTrue(format_supports_annotations("plasmid.dna"))
+        self.assertTrue(format_supports_annotations("seq.embl"))
+        self.assertFalse(format_supports_annotations("fasta"))
+        self.assertFalse(format_supports_annotations("seqs.fasta"))
+        self.assertFalse(format_supports_annotations("aln.aln"))
+
+        root = Path(__file__).resolve().parents[1]
+        mw_src = (root / "src" / "pybioedit" / "ui_qt" / "main_window.py").read_text(encoding="utf-8")
+        self.assertIn("def build_save_as_defaults", mw_src)
+        self.assertIn("def _confirm_save_path", mw_src)
+        self.assertIn("Annotations Will Be Lost", mw_src)
+        self.assertIn("if not format_supports_annotations(fmt):", mw_src)
+
+        if importlib.util.find_spec("PySide6") is not None:
+            from pybioedit.ui_qt.main_window import QtMainWindow
+
+            plain = [SequenceRecord.from_str("Seq1", "ACGTACGT")]
+            ann_rec = SequenceRecord.from_str("pTest", "ACGTACGT")
+            ann_rec.annotations.append(SequenceAnnotation(label="ORF1", start=1, end=6))
+
+            # Unannotated clipboard sequence -> FASTA default
+            p, _f, sf = QtMainWindow.build_save_as_defaults(None, plain)
+            self.assertTrue(p.endswith(".fasta"))
+            self.assertIn("FASTA", sf)
+
+            # Annotated clipboard sequence -> GenBank (.gb) default
+            p, _f, sf = QtMainWindow.build_save_as_defaults(None, [ann_rec])
+            self.assertEqual(p, "pTest.gb")
+            self.assertIn("GenBank", sf)
+
+            # Annotated sequence loaded from .fasta -> Save As defaults to .gb
+            p, _f, sf = QtMainWindow.build_save_as_defaults("/tmp/my_seq.fasta", [ann_rec])
+            self.assertEqual(Path(p), Path("/tmp/my_seq.gb"))
+            self.assertIn("GenBank", sf)
+
+            # Annotated sequence already in .gb -> preserves .gb
+            p, _f, sf = QtMainWindow.build_save_as_defaults("/tmp/my_seq.gb", [ann_rec])
+            self.assertEqual(Path(p), Path("/tmp/my_seq.gb"))
+            self.assertIn("GenBank", sf)
+
 if __name__ == "__main__":
     unittest.main()

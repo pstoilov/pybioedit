@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QKeyEvent, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
@@ -555,7 +555,14 @@ class QtPrimer3MainTab(QWidget):
 
 
 class QtPrimer3Dialog(QDialog):
-    """5-tab PySide6 Primer3 parameter dialog matching Tkinter's Primer3OptionsDialog."""
+    """5-tab PySide6 Primer3 parameter dialog matching Tkinter's Primer3OptionsDialog.
+
+    When `on_design` is provided (non-modal mode), clicking 'Design Primers' launches
+    results without closing this parameter window so the user can iteratively refine
+    settings if results are unsatisfactory.
+    """
+
+    design_requested = Signal(object)
 
     def __init__(
         self,
@@ -563,12 +570,14 @@ class QtPrimer3Dialog(QDialog):
         default_record_index: int = 0,
         base_config: Primer3Config | None = None,
         preferences: UserPreferences | None = None,
+        on_design: Callable[[ToolJobSpec], None] | None = None,
         parent=None,
     ):
         super().__init__(parent)
         self.records = records
         self.base_cfg = base_config.clone() if base_config is not None else Primer3Config()
         self.preferences = preferences or load_preferences()
+        self._on_design = on_design
         self.result_spec: ToolJobSpec | None = None
         self._field_widgets: dict[str, tuple[QLineEdit, type]] = {}
 
@@ -615,7 +624,7 @@ class QtPrimer3Dialog(QDialog):
         run_btn.setDefault(True)
         run_btn.clicked.connect(self._on_submit)
         footer.addWidget(run_btn)
-        cancel_btn = QPushButton("Cancel", self)
+        cancel_btn = QPushButton("Close" if self._on_design is not None else "Cancel", self)
         cancel_btn.clicked.connect(self.reject)
         footer.addWidget(cancel_btn)
         root.addLayout(footer)
@@ -765,4 +774,8 @@ class QtPrimer3Dialog(QDialog):
             params={"primer3_config": cfg},
             target_record_index=max(0, self.target_cb.currentIndex()),
         )
-        self.accept()
+        self.design_requested.emit(self.result_spec)
+        if self._on_design is not None:
+            self._on_design(self.result_spec)
+        else:
+            self.accept()

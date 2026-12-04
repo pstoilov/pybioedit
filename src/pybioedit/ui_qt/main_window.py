@@ -27,7 +27,14 @@ from ..config.keybindings import DEFAULT_KEYBINDINGS, tk_shortcut_to_portable
 from ..config.preferences import UserPreferences, load_preferences
 from ..controllers import AlignmentController
 from ..io.alignment_io import render_alignment_svg
-from ..io.registry import read_sequence_file, write_sequence_file
+from pathlib import Path
+import re
+from ..io.registry import (
+    detect_file_format,
+    format_supports_annotations,
+    read_sequence_file,
+    write_sequence_file,
+)
 from ..io.trace_io import build_demo_chromatogram, load_chromatogram_file
 from ..models import SequenceRecord
 from ..models.analysis import compute_shannon_entropy
@@ -159,7 +166,8 @@ class QtMainWindow(QMainWindow):
         self.canvas.edit_mode_changed.connect(self._sync_edit_mode_combo)
 
         self._actions: dict[str, QAction] = {}
-        self._last_find_query: str = ''
+        self._last_find_query: str = ""
+        self._find_dialog = None
         self._build_actions()
         self._build_menus()
         self._build_toolbar()
@@ -200,7 +208,7 @@ class QtMainWindow(QMainWindow):
         self._make_action("edit.cut_seq", "Cut Entire Sequence(s)", self.cut_selected_sequences, "edit.cut_sequences")
         self._make_action("edit.copy", "Copy Entire Sequence(s)", self.copy_selected, "edit.copy_sequences")
         self._make_action("edit.paste", "Paste Entire Sequence(s)", self.paste_sequences_clipboard, "edit.paste_sequences")
-        self._make_action("edit.find", "Find...", self.find_motif, "edit.find")
+        self._make_action("edit.find", "Find...", lambda _checked=False: self.open_find_dialog(), "edit.find")
         self._make_action("edit.delete", "Delete Selected Sequence(s)", self.delete_selected_sequences, "edit.delete_sequences")
         self._make_action("edit.lock", "Toggle Lock Selected", self.toggle_lock_selected, "edit.toggle_lock")
         self._make_action("app.preferences", "Preferences...", self.open_preferences, "edit.preferences")
@@ -509,9 +517,92 @@ class QtMainWindow(QMainWindow):
             self._refresh_canvas()
             self.statusBar().showMessage(f"Imported {len(recs)} sequence(s)")
 
+    @staticmethod
+    def build_save_as_defaults(
+        current_file: str | None,
+        records: list[SequenceRecord],
+    ) -> tuple[str, str, str]:
+        """Return `(default_path, filter_string, selected_filter)` for Save As.
+
+        When any sequence has feature annotations, defaults to GenBank (`.gb`) if there is
+        no current file (e.g., clipboard/new) or if the current file's format does not
+        support annotations (e.g., FASTA, Clustal).
+        """
+        gb_filter = "GenBank (*.gb *.gbk)"
+        dna_filter = "SnapGene (*.dna)"
+        embl_filter = "EMBL (*.embl)"
+        fasta_filter = "FASTA (*.fasta *.fa)"
+        clustal_filter = "Clustal (*.aln)"
+        all_filter = "All Files (*)"
+
+        has_annotations = any(bool(r.annotations) for r in records)
+        if has_annotations:
+            filters = ";;".join([gb_filter, dna_filter, embl_filter, fasta_filter, clustal_filter, all_filter])
+            if current_file and format_supports_annotations(current_file):
+                fmt = detect_file_format(current_file)
+                sel_f = {
+                    "genbank": gb_filter,
+                    "snapgene": dna_filter,
+                    "embl": embl_filter,
+                }.get(fmt, gb_filter)
+                return current_file, filters, sel_f
+
+            if current_file:
+                p = Path(current_file)
+                if p.suffix.lower() == ".gz":
+                    p = p.with_suffix("")
+                default_path = str(p.with_suffix(".gb"))
+            elif len(records) == 1 and records[0].name.strip():
+                safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", records[0].name.strip()).strip("._") or "sequence"
+                default_path = f"{safe_stem}.gb"
+            else:
+                default_path = "alignment.gb"
+            return default_path, filters, gb_filter
+
+        filters = ";;".join([fasta_filter, gb_filter, dna_filter, embl_filter, clustal_filter, all_filter])
+        default_path = current_file or "alignment.fasta"
+        fmt = detect_file_format(default_path)
+        sel_f = {
+            "fasta": fasta_filter,
+            "genbank": gb_filter,
+            "snapgene": dna_filter,
+            "embl": embl_filter,
+            "clustal": clustal_filter,
+        }.get(fmt, fasta_filter)
+        return default_path, filters, sel_f
+
+    def _confirm_save_path(self, path: str) -> bool:
+        """Warn and require confirmation if saving annotated sequence(s) to a format without annotations."""
+        fmt = detect_file_format(path)
+        if not format_supports_annotations(fmt):
+            annotated = [r for r in self.controller.records if r.annotations]
+            if annotated:
+                total_anns = sum(len(r.annotations) for r in annotated)
+                names = ", ".join(r.name for r in annotated[:4])
+                if len(annotated) > 4:
+                    names += f" (+{len(annotated) - 4} more)"
+                fmt_label = fmt.upper()
+                reply = QMessageBox.warning(
+                    self,
+                    "Annotations Will Be Lost",
+                    f"You are saving {len(annotated)} annotated sequence(s) ({names}, "
+                    f"{total_anns} feature(s) total) in {fmt_label} format.\n\n"
+                    f"{fmt_label} files do not store feature annotations, so all annotations "
+                    "will be lost in the saved file. Use File -> Save As and choose GenBank (.gb) "
+                    "to preserve annotations.\n\n"
+                    f"Do you want to continue saving as {fmt_label}?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                return reply == QMessageBox.StandardButton.Yes
+        return True
+
     def save_file(self) -> None:
         if not self.current_file:
             self.save_file_as()
+            return
+        if not self._confirm_save_path(self.current_file):
+            self.statusBar().showMessage("Save cancelled — use Save As to choose GenBank (.gb)")
             return
         try:
             write_sequence_file(self.current_file, self.controller.records)
@@ -521,16 +612,39 @@ class QtMainWindow(QMainWindow):
             QMessageBox.critical(self, "Save Error", str(exc))
 
     def save_file_as(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
+        default_path, filters, sel_filter = self.build_save_as_defaults(
+            self.current_file, self.controller.records
+        )
+        path, chosen_filter = QFileDialog.getSaveFileName(
             self,
             "Save Alignment / Sequence As",
-            self.current_file or "alignment.fasta",
-            "FASTA (*.fasta *.fa);;GenBank (*.gb);;Clustal (*.aln);;All Files (*)",
+            default_path,
+            filters,
+            sel_filter,
         )
         if not path:
             return
+        if not Path(path).suffix:
+            ext_map = {
+                "GenBank (*.gb *.gbk)": ".gb",
+                "SnapGene (*.dna)": ".dna",
+                "EMBL (*.embl)": ".embl",
+                "FASTA (*.fasta *.fa)": ".fasta",
+                "Clustal (*.aln)": ".aln",
+            }
+            ext = ext_map.get(chosen_filter)
+            if ext:
+                path = f"{path}{ext}"
+        if not self._confirm_save_path(path):
+            self.statusBar().showMessage("Save cancelled")
+            return
         self.current_file = path
-        self.save_file()
+        try:
+            write_sequence_file(self.current_file, self.controller.records)
+            self._update_title()
+            self.statusBar().showMessage(f"Saved to {os.path.basename(self.current_file)}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Save Error", str(exc))
 
     def export_alignment_svg(self) -> None:
         if not self.controller.records:
@@ -616,16 +730,64 @@ class QtMainWindow(QMainWindow):
         else:
             self.paste_fragment_clipboard()
 
+    def _selected_query_text(self) -> str:
+        """Return currently selected ungapped bases if a single-row block selection is active."""
+        blk = self.controller.normalized_block_selection()
+        if blk is None:
+            return ""
+        r0, r1, c0, c1 = blk
+        if r0 != r1 or not (0 <= r0 < len(self.controller.records)):
+            return ""
+        seq = self.controller.records[r0].seq
+        frag = "".join(ch for ch in seq[c0 : c1 + 1] if ch not in ("-", ".", " "))
+        return frag if len(frag) <= 120 else ""
+
+    def open_find_dialog(self) -> None:
+        if not self.controller.records:
+            self.statusBar().showMessage("No sequences loaded to search")
+            return
+        from .find_dialog import QtFindDialog
+
+        if self._find_dialog is None:
+            def _on_nav(match, idx: int, total: int) -> None:
+                self.controller.cursor_row = match.record_index
+                self.controller.cursor_col = match.col_start
+                self.controller.selected_rows = {match.record_index}
+                self.controller.block_selection = (
+                    match.record_index,
+                    match.record_index,
+                    match.col_start,
+                    match.col_end,
+                )
+                self.canvas.ensure_cell_visible(match.record_index, match.col_start)
+                self.canvas.viewport().update()
+                self.statusBar().showMessage(
+                    f"Match {idx + 1}/{total} ({match.strand} strand) in {match.record_name} "
+                    f"at cols {match.col_start + 1}..{match.col_end + 1} "
+                    f"(bp {match.ungapped_start}..{match.ungapped_end})"
+                )
+
+            self._find_dialog = QtFindDialog(
+                get_records=lambda: self.controller.records,
+                get_selected_indices=lambda: self._target_rows(),
+                get_seq_type=lambda: self.canvas.seq_type,
+                on_navigate=_on_nav,
+                allow_scope_toggle=True,
+                title="PyBioEdit (Qt) — Find in Alignment",
+                parent=self,
+            )
+            self._child_windows.append(self._find_dialog)
+
+        prefill = self._selected_query_text() or self._last_find_query
+        self._find_dialog.open_with_query(prefill)
+
     def find_motif(self, query: str | None = None) -> tuple[int, int, int] | None:
         if not self.controller.records:
             return None
-        if query is None:
-            motif, ok = QInputDialog.getText(
-                self, "Find Motif in Alignment", "Motif (gaps ignored):", text=self._last_find_query
-            )
-            if not ok or not motif.strip():
-                return None
-            query = motif.strip()
+        if not isinstance(query, str) or not query.strip():
+            self.open_find_dialog()
+            return None
+        query = query.strip()
         self._last_find_query = query
         hit = self.controller.find_motif(query)
         if hit is None:
@@ -967,15 +1129,6 @@ class QtMainWindow(QMainWindow):
             QMessageBox.warning(self, "Tool Unavailable", "Primer3 tool plugin is not registered.")
             return
 
-        dlg = QtPrimer3Dialog(
-            records=self.controller.records,
-            default_record_index=self.controller.cursor_row,
-            preferences=self.preferences,
-            parent=self,
-        )
-        if dlg.exec() != QtPrimer3Dialog.DialogCode.Accepted or dlg.result_spec is None:
-            return
-
         def _apply_anns(ann_map: dict) -> None:
             self.controller.push_undo()
             for rec in self.controller.records:
@@ -993,17 +1146,28 @@ class QtMainWindow(QMainWindow):
             self.controller.records.extend(r.clone() for r in recs)
             self._refresh_canvas()
 
-        runner = QtToolJobRunnerDialog(
-            plugin=plugin,
-            spec=dlg.result_spec,
+        def _run_primer3_job(spec) -> None:
+            runner = QtToolJobRunnerDialog(
+                plugin=plugin,
+                spec=spec,
+                preferences=self.preferences,
+                on_apply_annotations=_apply_anns,
+                on_open_new_records=_open_new,
+                on_append_records=_append,
+                parent=self,
+            )
+            runner.show()
+            self._child_windows.append(runner)
+
+        dlg = QtPrimer3Dialog(
+            records=self.controller.records,
+            default_record_index=self.controller.cursor_row,
             preferences=self.preferences,
-            on_apply_annotations=_apply_anns,
-            on_open_new_records=_open_new,
-            on_append_records=_append,
+            on_design=_run_primer3_job,
             parent=self,
         )
-        runner.show()
-        self._child_windows.append(runner)
+        dlg.show()
+        self._child_windows.append(dlg)
 
     def open_preferences(self) -> None:
         from .preferences_dialog import QtPreferencesDialog

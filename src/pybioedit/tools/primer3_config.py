@@ -15,14 +15,37 @@ def sanitize_dna_seq(raw: str) -> str:
     return "".join(ch if ch in ("A", "C", "G", "T", "N") else "N" for ch in cleaned)
 
 
-def format_intervals_0based(intervals_1based: list[tuple[int, int]], seq_len: int) -> str:
-    """Convert 1-based inclusive (start, end) intervals to Primer3 Boulder 'start0,len ...' string."""
+def format_intervals_for_primer3(
+    intervals_1based: list[tuple[int, int]],
+    seq_len: int,
+    first_base_index: int = 0,
+) -> str:
+    """Convert 1-based inclusive (start, end) intervals to Primer3 'start,len ...' using `first_base_index`."""
     parts: list[str] = []
+    shift = int(first_base_index) - 1
     for s1, e1 in intervals_1based:
         s_c = max(1, min(seq_len, int(s1)))
         e_c = max(s_c, min(seq_len, int(e1)))
-        parts.append(f"{s_c - 1},{e_c - s_c + 1}")
+        parts.append(f"{s_c + shift},{e_c - s_c + 1}")
     return " ".join(parts)
+
+
+def format_intervals_0based(intervals_1based: list[tuple[int, int]], seq_len: int) -> str:
+    """Convert 1-based inclusive (start, end) intervals to Primer3 Boulder 'start0,len ...' string."""
+    return format_intervals_for_primer3(intervals_1based, seq_len, first_base_index=0)
+
+
+def default_primer_name(seq_name: str, set_num: int, role: str) -> str:
+    """Build default primer name `<seq8>_P<set_num>_<F|R|Probe>` (sequence name truncated to 8 chars)."""
+    prefix = (seq_name.strip() or "Template")[:8]
+    role_u = (role or "").strip().upper()
+    if role_u in ("F", "FWD", "FORWARD", "LEFT"):
+        orient = "F"
+    elif role_u in ("R", "REV", "REVERSE", "RIGHT"):
+        orient = "R"
+    else:
+        orient = "Probe"
+    return f"{prefix}_P{int(set_num)}_{orient}"
 
 
 @dataclass
@@ -70,7 +93,7 @@ class Primer3Config:
 
     primer_max_ns_accepted: int = 0
     primer_liberal_base: int = 1
-    primer_first_base_index: int = 1
+    primer_first_base_index: int = 0
     primer_min_left_three_prime_distance: int = 3
     primer_min_right_three_prime_distance: int = 3
     primer_max_self_any: float = 8.0
@@ -234,15 +257,24 @@ class Primer3Config:
             ("PRIMER_PICK_INTERNAL_OLIGO", "1" if self.pick_internal_oligo else "0"),
         ]
 
+        fbi = int(self.primer_first_base_index)
         if self.targets:
-            pairs.append(("SEQUENCE_TARGET", format_intervals_0based(self.targets, seq_len)))
+            pairs.append(
+                ("SEQUENCE_TARGET", format_intervals_for_primer3(self.targets, seq_len, first_base_index=fbi))
+            )
         if self.excluded_regions:
             pairs.append(
-                ("SEQUENCE_EXCLUDED_REGION", format_intervals_0based(self.excluded_regions, seq_len))
+                (
+                    "SEQUENCE_EXCLUDED_REGION",
+                    format_intervals_for_primer3(self.excluded_regions, seq_len, first_base_index=fbi),
+                )
             )
         if self.included_regions:
             pairs.append(
-                ("SEQUENCE_INCLUDED_REGION", format_intervals_0based(self.included_regions, seq_len))
+                (
+                    "SEQUENCE_INCLUDED_REGION",
+                    format_intervals_for_primer3(self.included_regions, seq_len, first_base_index=fbi),
+                )
             )
 
         left_seq = sanitize_dna_seq(self.left_primer_seq)
@@ -406,6 +438,8 @@ def extract_primers_from_primer3_dict(
     rows: list[tuple] = []
     left_ovh = sanitize_dna_seq(cfg.left_5prime_overhang) if cfg else ""
     right_ovh = sanitize_dna_seq(cfg.right_5prime_overhang) if cfg else ""
+    first_base_idx = int(cfg.primer_first_base_index) if cfg is not None else 0
+    coord_offset = 1 - first_base_idx
 
     for pair_idx in range(num_return):
         left_pos_key = f"PRIMER_LEFT_{pair_idx}"
@@ -430,8 +464,8 @@ def extract_primers_from_primer3_dict(
                 l_start_0, l_len = (int(x) for x in left_val.split(","))
             else:
                 l_start_0, l_len = int(left_val[0]), int(left_val[1])
-            l_s1 = l_start_0 + 1
-            l_e1 = l_start_0 + l_len
+            l_s1 = l_start_0 + coord_offset
+            l_e1 = l_s1 + l_len - 1
             l_core = str(res.get(f"PRIMER_LEFT_{pair_idx}_SEQUENCE", "")).strip().upper()
             l_ordered_seq = f"{left_ovh}[{l_core}]" if left_ovh else l_core
             l_full_seq = f"{left_ovh}{l_core}"
@@ -442,8 +476,8 @@ def extract_primers_from_primer3_dict(
             l_gc_str = f"{l_gc:.1f}%"
             annotations.append(
                 SequenceAnnotation(
-                    label=f"Fwd_P{pair_num}"[:12],
-                    name=f"{seq_name}_F{pair_num}",
+                    label=default_primer_name(seq_name, pair_num, "F"),
+                    name=default_primer_name(seq_name, pair_num, "F"),
                     start=l_s1,
                     end=l_e1,
                     category="Primer site",
@@ -464,7 +498,7 @@ def extract_primers_from_primer3_dict(
                 r_end_0, r_len = (int(x) for x in right_val.split(","))
             else:
                 r_end_0, r_len = int(right_val[0]), int(right_val[1])
-            r_e1 = r_end_0 + 1
+            r_e1 = r_end_0 + coord_offset
             r_s1 = r_e1 - r_len + 1
             r_core = str(res.get(f"PRIMER_RIGHT_{pair_idx}_SEQUENCE", "")).strip().upper()
             r_ordered_seq = f"{right_ovh}[{r_core}]" if right_ovh else r_core
@@ -476,8 +510,8 @@ def extract_primers_from_primer3_dict(
             r_gc_str = f"{r_gc:.1f}%"
             annotations.append(
                 SequenceAnnotation(
-                    label=f"Rev_P{pair_num}"[:12],
-                    name=f"{seq_name}_R{pair_num}",
+                    label=default_primer_name(seq_name, pair_num, "R"),
+                    name=default_primer_name(seq_name, pair_num, "R"),
                     start=r_s1,
                     end=r_e1,
                     category="Primer site",
@@ -509,13 +543,13 @@ def extract_primers_from_primer3_dict(
                     i_start_0, i_len = (int(x) for x in int_val.split(","))
                 else:
                     i_start_0, i_len = int(int_val[0]), int(int_val[1])
-                i_s1 = i_start_0 + 1
-                i_e1 = i_start_0 + i_len
+                i_s1 = i_start_0 + coord_offset
+                i_e1 = i_s1 + i_len - 1
                 p_span_str = f"{i_s1}..{i_e1}"
                 annotations.append(
                     SequenceAnnotation(
-                        label=f"Probe_P{pair_num}"[:12],
-                        name=f"{seq_name}_Probe{pair_num}",
+                        label=default_primer_name(seq_name, pair_num, "Probe"),
+                        name=default_primer_name(seq_name, pair_num, "Probe"),
                         start=i_s1,
                         end=i_e1,
                         category="Probe",
@@ -549,3 +583,200 @@ def extract_primers_from_primer3_dict(
         )
 
     return annotations, rows
+
+
+@dataclass
+class PrimerOligoStats:
+    """Single-oligo thermodynamic and composition statistics from Primer3."""
+
+    role: str  # "Forward", "Reverse", or "Probe"
+    span: str = "-"
+    length: int = 0
+    sequence: str = ""
+    tm: float | None = None
+    gc_percent: float | None = None
+    penalty: float | None = None
+    self_any: float | None = None
+    self_end: float | None = None
+    hairpin: float | None = None
+    end_stability: float | None = None
+    template_mispriming: float | None = None
+    is_thermodynamic: bool = True
+
+
+@dataclass
+class PrimerSetStats:
+    """Combined pair (and optional internal probe triple) statistics for one Primer3 set."""
+
+    set_num: int
+    left: PrimerOligoStats | None = None
+    right: PrimerOligoStats | None = None
+    internal: PrimerOligoStats | None = None
+    product_size: int = 0
+    product_tm: float | None = None
+    pair_penalty: float | None = None
+    triple_penalty: float | None = None
+    tm_diff: float | None = None
+    probe_tm_delta: float | None = None
+    compl_any: float | None = None
+    compl_end: float | None = None
+    template_mispriming: float | None = None
+    is_thermodynamic: bool = True
+
+
+@dataclass
+class Primer3DesignStats:
+    """Complete per-set statistics and Primer3 filtering explanations for a design run."""
+
+    sets: list[PrimerSetStats] = field(default_factory=list)
+    left_explain: str = ""
+    right_explain: str = ""
+    internal_explain: str = ""
+    pair_explain: str = ""
+    is_thermodynamic: bool = True
+
+
+def _opt_float(res: dict[str, Any], *keys: str) -> float | None:
+    for k in keys:
+        if k in res and res[k] not in (None, ""):
+            try:
+                return float(res[k])
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
+def _parse_pos_len(val: Any) -> tuple[int, int] | None:
+    if val is None:
+        return None
+    if isinstance(val, str):
+        parts = [x.strip() for x in val.split(",")]
+        if len(parts) >= 2:
+            return int(parts[0]), int(parts[1])
+        return None
+    try:
+        return int(val[0]), int(val[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def extract_primer3_stats(
+    res: dict[str, Any],
+    num_return: int = 5,
+    cfg: Primer3Config | None = None,
+) -> Primer3DesignStats:
+    """Extract single-oligo and pair/triple combination statistics from a Primer3 output dict."""
+    is_th = bool(cfg.primer_thermodynamic_oligo_alignment) if cfg is not None else any(
+        k.endswith("_TH") for k in res
+    )
+    left_ovh = sanitize_dna_seq(cfg.left_5prime_overhang) if cfg else ""
+    right_ovh = sanitize_dna_seq(cfg.right_5prime_overhang) if cfg else ""
+    first_base_idx = int(cfg.primer_first_base_index) if cfg is not None else 0
+    coord_offset = 1 - first_base_idx
+
+    sets: list[PrimerSetStats] = []
+    for pair_idx in range(num_return):
+        left_pos_key = f"PRIMER_LEFT_{pair_idx}"
+        right_pos_key = f"PRIMER_RIGHT_{pair_idx}"
+        int_pos_key = f"PRIMER_INTERNAL_{pair_idx}"
+        has_left = left_pos_key in res or bool(res.get(f"PRIMER_LEFT_{pair_idx}_SEQUENCE"))
+        has_right = right_pos_key in res or bool(res.get(f"PRIMER_RIGHT_{pair_idx}_SEQUENCE"))
+        has_probe = int_pos_key in res or bool(res.get(f"PRIMER_INTERNAL_{pair_idx}_SEQUENCE"))
+        if not has_left and not has_right and not has_probe:
+            continue
+
+        def _extract_oligo(prefix: str, role: str, is_right: bool = False, ovh: str = "") -> PrimerOligoStats:
+            pos_val = _parse_pos_len(res.get(prefix))
+            span = "-"
+            length = 0
+            if pos_val is not None:
+                p0, ln = pos_val
+                length = ln
+                if is_right:
+                    e1 = p0 + coord_offset
+                    s1 = e1 - ln + 1
+                else:
+                    s1 = p0 + coord_offset
+                    e1 = s1 + ln - 1
+                span = f"{s1}..{e1}"
+            core = str(res.get(f"{prefix}_SEQUENCE", "")).strip().upper()
+            if length == 0 and core:
+                length = len(core)
+            seq_disp = f"{ovh}[{core}]" if (ovh and core) else core
+            return PrimerOligoStats(
+                role=role,
+                span=span,
+                length=length,
+                sequence=seq_disp,
+                tm=_opt_float(res, f"{prefix}_TM"),
+                gc_percent=_opt_float(res, f"{prefix}_GC_PERCENT"),
+                penalty=_opt_float(res, f"{prefix}_PENALTY"),
+                self_any=_opt_float(res, f"{prefix}_SELF_ANY_TH", f"{prefix}_SELF_ANY"),
+                self_end=_opt_float(res, f"{prefix}_SELF_END_TH", f"{prefix}_SELF_END"),
+                hairpin=_opt_float(res, f"{prefix}_HAIRPIN_TH", f"{prefix}_HAIRPIN"),
+                end_stability=_opt_float(res, f"{prefix}_END_STABILITY"),
+                template_mispriming=_opt_float(
+                    res,
+                    f"{prefix}_TEMPLATE_MISPRIMING_TH",
+                    f"{prefix}_TEMPLATE_MISPRIMING",
+                ),
+                is_thermodynamic=is_th,
+            )
+
+        left_st = _extract_oligo(left_pos_key, "Forward", is_right=False, ovh=left_ovh) if has_left else None
+        right_st = _extract_oligo(right_pos_key, "Reverse", is_right=True, ovh=right_ovh) if has_right else None
+        int_st = _extract_oligo(int_pos_key, "Probe", is_right=False, ovh="") if has_probe else None
+
+        pair_prefix = f"PRIMER_PAIR_{pair_idx}"
+        prod_size = int(res.get(f"{pair_prefix}_PRODUCT_SIZE", 0) or 0)
+        prod_tm = _opt_float(res, f"{pair_prefix}_PRODUCT_TM")
+        pair_pen = _opt_float(res, f"{pair_prefix}_PENALTY")
+        compl_any = _opt_float(res, f"{pair_prefix}_COMPL_ANY_TH", f"{pair_prefix}_COMPL_ANY")
+        compl_end = _opt_float(res, f"{pair_prefix}_COMPL_END_TH", f"{pair_prefix}_COMPL_END")
+        pair_misp = _opt_float(
+            res,
+            f"{pair_prefix}_TEMPLATE_MISPRIMING_TH",
+            f"{pair_prefix}_TEMPLATE_MISPRIMING",
+        )
+
+        tm_diff: float | None = None
+        if left_st is not None and right_st is not None and left_st.tm is not None and right_st.tm is not None:
+            tm_diff = abs(left_st.tm - right_st.tm)
+
+        probe_tm_delta: float | None = None
+        if int_st is not None and int_st.tm is not None:
+            primer_tms = [o.tm for o in (left_st, right_st) if o is not None and o.tm is not None]
+            if primer_tms:
+                probe_tm_delta = int_st.tm - (sum(primer_tms) / len(primer_tms))
+
+        triple_pen: float | None = None
+        if int_st is not None and pair_pen is not None and int_st.penalty is not None:
+            triple_pen = pair_pen + int_st.penalty
+
+        sets.append(
+            PrimerSetStats(
+                set_num=pair_idx + 1,
+                left=left_st,
+                right=right_st,
+                internal=int_st,
+                product_size=prod_size,
+                product_tm=prod_tm,
+                pair_penalty=pair_pen,
+                triple_penalty=triple_pen,
+                tm_diff=tm_diff,
+                probe_tm_delta=probe_tm_delta,
+                compl_any=compl_any,
+                compl_end=compl_end,
+                template_mispriming=pair_misp,
+                is_thermodynamic=is_th,
+            )
+        )
+
+    return Primer3DesignStats(
+        sets=sets,
+        left_explain=str(res.get("PRIMER_LEFT_EXPLAIN", "") or "").strip(),
+        right_explain=str(res.get("PRIMER_RIGHT_EXPLAIN", "") or "").strip(),
+        internal_explain=str(res.get("PRIMER_INTERNAL_EXPLAIN", "") or "").strip(),
+        pair_explain=str(res.get("PRIMER_PAIR_EXPLAIN", "") or "").strip(),
+        is_thermodynamic=is_th,
+    )

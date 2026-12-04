@@ -185,6 +185,18 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         ch = max(18.0, fm.height() + 6.0)
         return seq_font, cw, ch
 
+    def ensure_pos_visible(self, pos_0: int) -> None:
+        """Scroll the sequence editor vertically so 0-based index `pos_0` is visible."""
+        n = len(self.controller.record.seq)
+        if n <= 0:
+            return
+        clamped = max(0, min(n - 1, int(pos_0)))
+        target_line = clamped // max(1, self.residues_per_line)
+        vbar = self.verticalScrollBar()
+        vis = max(1, vbar.pageStep())
+        if target_line < vbar.value() or target_line >= vbar.value() + vis:
+            vbar.setValue(max(vbar.minimum(), min(vbar.maximum(), target_line - vis // 4)))
+
     def _sync_scrollbars(self) -> None:
         _f, _cw, ch = self._metrics()
         n = len(self.controller.record.seq)
@@ -1129,14 +1141,33 @@ class QtSequenceEditorWindow(QMainWindow):
             self.canvas.viewport().update()
 
     def _find_motif(self) -> None:
-        motif, ok = QInputDialog.getText(self, "Find Motif", "Enter nucleotide/AA motif:")
-        if ok and motif:
-            found = self.controller.find_motif(motif, start_pos=self.controller.cursor_pos + 1)
-            if found is None:
-                QMessageBox.information(self, "Not Found", f"Motif '{motif}' not found.")
-            else:
-                self.statusBar().showMessage(f"Found '{motif}' at {found[0] + 1}..{found[1] + 1}")
+        from .find_dialog import QtFindDialog
+
+        if not hasattr(self, "_find_dialog") or self._find_dialog is None:
+            def _on_nav(match, idx: int, total: int) -> None:
+                self.controller.cursor_pos = match.col_start
+                self.controller.selection = (match.col_start, match.col_end)
+                self.canvas.ensure_pos_visible(match.col_start)
                 self.canvas.viewport().update()
+                self.statusBar().showMessage(
+                    f"Match {idx + 1}/{total} ({match.strand} strand) at "
+                    f"{match.col_start + 1}..{match.col_end + 1}"
+                )
+
+            self._find_dialog = QtFindDialog(
+                get_records=lambda: [self.controller.record],
+                get_selected_indices=lambda: [0],
+                get_seq_type=lambda: "AA" if self.controller.record.is_toggled_protein else self.seq_type,
+                on_navigate=_on_nav,
+                allow_scope_toggle=False,
+                title=f"Find in {self.controller.record.name}",
+                parent=self,
+            )
+
+        prefill = self.controller.copy_selection_text()
+        if len(prefill) > 120:
+            prefill = ""
+        self._find_dialog.open_with_query(prefill)
 
     def _delete_selection(self) -> None:
         if self.controller.delete_selection_or_char(backspace=False):

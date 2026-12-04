@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -35,6 +36,7 @@ from ..config.preferences import UserPreferences
 from ..constants import ANNOTATION_COLOR_PALETTE
 from ..models import SequenceAnnotation, SequenceRecord
 from ..tools.base import BaseToolPlugin, ToolCancelledError, ToolJobResult, ToolJobSpec
+from ..tools.primer3_config import default_primer_name
 from ..tools.local_blast import (
     BlastHspDetail,
     format_blast_hsp_alignment,
@@ -526,7 +528,12 @@ class QtToolJobRunnerDialog(QDialog):
         self._blast_hsps: list[BlastHspDetail] = []
 
         self.setWindowTitle(f"PyBioEdit (Qt) — {plugin.display_name}")
-        self.resize(920, 480)
+        self._is_primer3 = plugin.tool_id == "primer3_core"
+        self.resize(1080, 720) if self._is_primer3 else self.resize(920, 480)
+        self._primer3_stats = None
+        self._primer_custom_names: dict[tuple[int, str], str] = {}
+        self._current_stats_set_num: int | None = None
+        self._updating_name_fields: bool = False
 
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
@@ -545,7 +552,78 @@ class QtToolJobRunnerDialog(QDialog):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        lay.addWidget(self.table, stretch=1)
+
+        if self._is_primer3:
+            splitter = QSplitter(Qt.Orientation.Vertical, self)
+            splitter.addWidget(self.table)
+
+            self.stats_box = QGroupBox("Primer Names & Pair / Triple Statistics", splitter)
+            stats_lay = QVBoxLayout(self.stats_box)
+            stats_lay.setContentsMargins(6, 6, 6, 6)
+
+            name_row = QHBoxLayout()
+            self.fwd_name_lbl = QLabel("Forward Name:", self.stats_box)
+            self.fwd_name_ed = QLineEdit(self.stats_box)
+            self.fwd_name_ed.setPlaceholderText("<seq8>_P1_F")
+            self.fwd_name_ed.textEdited.connect(lambda txt: self._on_primer_name_edited("F", txt))
+            name_row.addWidget(self.fwd_name_lbl)
+            name_row.addWidget(self.fwd_name_ed, stretch=1)
+
+            self.rev_name_lbl = QLabel("Reverse Name:", self.stats_box)
+            self.rev_name_ed = QLineEdit(self.stats_box)
+            self.rev_name_ed.setPlaceholderText("<seq8>_P1_R")
+            self.rev_name_ed.textEdited.connect(lambda txt: self._on_primer_name_edited("R", txt))
+            name_row.addWidget(self.rev_name_lbl)
+            name_row.addWidget(self.rev_name_ed, stretch=1)
+
+            self.probe_name_lbl = QLabel("Probe Name:", self.stats_box)
+            self.probe_name_ed = QLineEdit(self.stats_box)
+            self.probe_name_ed.setPlaceholderText("<seq8>_P1_Probe")
+            self.probe_name_ed.textEdited.connect(lambda txt: self._on_primer_name_edited("Probe", txt))
+            name_row.addWidget(self.probe_name_lbl)
+            name_row.addWidget(self.probe_name_ed, stretch=1)
+            self.probe_name_lbl.setVisible(False)
+            self.probe_name_ed.setVisible(False)
+            stats_lay.addLayout(name_row)
+
+            self.oligo_stats_table = QTableWidget(0, 11, self.stats_box)
+            self.oligo_stats_table.setHorizontalHeaderLabels(
+                [
+                    "Oligo",
+                    "Primer Name",
+                    "Span",
+                    "Len (nt)",
+                    "Tm (°C)",
+                    "GC%",
+                    "Penalty",
+                    "Self Any",
+                    "Self 3' End",
+                    "Hairpin",
+                    "3' Stability",
+                ]
+            )
+            self.oligo_stats_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            self.oligo_stats_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            self.oligo_stats_table.setMaximumHeight(135)
+            stats_lay.addWidget(self.oligo_stats_table)
+
+            self.pair_stats_lbl = QLabel("Select a primer/probe set above to view combination statistics.", self.stats_box)
+            self.pair_stats_lbl.setWordWrap(True)
+            self.pair_stats_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            stats_lay.addWidget(self.pair_stats_lbl)
+
+            self.explain_lbl = QLabel("", self.stats_box)
+            self.explain_lbl.setWordWrap(True)
+            self.explain_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.explain_lbl.setVisible(False)
+            stats_lay.addWidget(self.explain_lbl)
+
+            splitter.addWidget(self.stats_box)
+            splitter.setSizes([340, 260])
+            lay.addWidget(splitter, stretch=1)
+            self.table.itemSelectionChanged.connect(self._update_primer3_stats_panel)
+        else:
+            lay.addWidget(self.table, stretch=1)
 
         self.action_bar = QHBoxLayout()
         self.action_bar.addStretch(1)
@@ -626,6 +704,12 @@ class QtToolJobRunnerDialog(QDialog):
                     f"Apply {total_anns} Annotation(s) to Sequence",
                     lambda: self._apply_all_annotations(result.added_annotations),
                 )
+
+        if self._is_primer3:
+            self._primer3_stats = result.metadata.get("primer3_stats") if result.metadata else None
+            if self.table.rowCount() > 0 and not self.table.selectedIndexes():
+                self.table.selectRow(0)
+            self._update_primer3_stats_panel()
 
         if result.tabular_rows and self.plugin.tool_id == "primer3_core":
             self._insert_action_button(
@@ -725,6 +809,141 @@ class QtToolJobRunnerDialog(QDialog):
         worker.failed.connect(lambda m: QMessageBox.critical(self, "NCBI Retrieval Failed", m))
         worker.start()
 
+    @staticmethod
+    def _fmt_stat(val: float | None, suffix: str = "", digits: int = 2) -> str:
+        if val is None:
+            return "-"
+        return f"{val:.{digits}f}{suffix}"
+
+    def _primer3_seq_name(self) -> str:
+        if self.spec.records and 0 <= self.spec.target_record_index < len(self.spec.records):
+            return self.spec.records[self.spec.target_record_index].name
+        return "Template"
+
+    def get_primer_name(self, set_num: int, role: str) -> str:
+        """Return the user-entered primer name for `(set_num, role)` or its `<seq8>_P<n>_<F|R|Probe>` default."""
+        role_key = "F" if role.upper().startswith("F") else ("R" if role.upper().startswith("R") else "Probe")
+        custom = self._primer_custom_names.get((int(set_num), role_key), "").strip()
+        if custom:
+            return custom
+        return default_primer_name(self._primer3_seq_name(), int(set_num), role_key)
+
+    def _on_primer_name_edited(self, role_key: str, text: str) -> None:
+        if self._updating_name_fields or self._current_stats_set_num is None:
+            return
+        set_num = self._current_stats_set_num
+        self._primer_custom_names[(set_num, role_key)] = text.strip()
+        # Keep the Primer Name column in oligo_stats_table live-synced
+        role_label = {"F": "Forward", "R": "Reverse", "Probe": "Probe"}.get(role_key, role_key)
+        for r_i in range(self.oligo_stats_table.rowCount()):
+            it0 = self.oligo_stats_table.item(r_i, 0)
+            if it0 is not None and it0.text() == role_label:
+                self.oligo_stats_table.setItem(
+                    r_i, 1, QTableWidgetItem(self.get_primer_name(set_num, role_key))
+                )
+                break
+
+    def _update_primer3_stats_panel(self) -> None:
+        if not self._is_primer3:
+            return
+        stats = self._primer3_stats
+        if stats is None:
+            self.oligo_stats_table.setRowCount(0)
+            self.pair_stats_lbl.setText("No detailed Primer3 statistics available for this run.")
+            self.explain_lbl.setVisible(False)
+            return
+
+        # Populate Primer3 Explain diagnostics if present
+        explain_parts: list[str] = []
+        if stats.left_explain:
+            explain_parts.append(f"<b>Left:</b> {stats.left_explain}")
+        if stats.right_explain:
+            explain_parts.append(f"<b>Right:</b> {stats.right_explain}")
+        if stats.internal_explain:
+            explain_parts.append(f"<b>Probe:</b> {stats.internal_explain}")
+        if stats.pair_explain:
+            explain_parts.append(f"<b>Pair:</b> {stats.pair_explain}")
+        if explain_parts:
+            self.explain_lbl.setText("<b>Primer3 Explain:</b> " + " &nbsp;|&nbsp; ".join(explain_parts))
+            self.explain_lbl.setVisible(True)
+        else:
+            self.explain_lbl.setVisible(False)
+
+        if not stats.sets:
+            self.oligo_stats_table.setRowCount(0)
+            self.pair_stats_lbl.setText(
+                "No primer sets returned. Adjust constraints in the Primer3 parameter window and click Design Primers again."
+            )
+            return
+
+        sel_rows = sorted({idx.row() for idx in self.table.selectedIndexes()})
+        row_idx = sel_rows[0] if sel_rows else 0
+        if not (0 <= row_idx < len(stats.sets)):
+            row_idx = 0
+        ss = stats.sets[row_idx]
+        th_unit = " °C" if ss.is_thermodynamic else ""
+
+        self._current_stats_set_num = ss.set_num
+        self._updating_name_fields = True
+        try:
+            self.fwd_name_lbl.setVisible(ss.left is not None)
+            self.fwd_name_ed.setVisible(ss.left is not None)
+            if ss.left is not None:
+                self.fwd_name_ed.setText(self.get_primer_name(ss.set_num, "F"))
+
+            self.rev_name_lbl.setVisible(ss.right is not None)
+            self.rev_name_ed.setVisible(ss.right is not None)
+            if ss.right is not None:
+                self.rev_name_ed.setText(self.get_primer_name(ss.set_num, "R"))
+
+            self.probe_name_lbl.setVisible(ss.internal is not None)
+            self.probe_name_ed.setVisible(ss.internal is not None)
+            if ss.internal is not None:
+                self.probe_name_ed.setText(self.get_primer_name(ss.set_num, "Probe"))
+        finally:
+            self._updating_name_fields = False
+
+        oligos = [o for o in (ss.left, ss.right, ss.internal) if o is not None]
+        self.stats_box.setTitle(
+            f"Primer Names & {'Triple' if ss.internal is not None else 'Pair'} Statistics — Set #{ss.set_num}"
+        )
+        self.oligo_stats_table.setRowCount(len(oligos))
+        for r_i, ol in enumerate(oligos):
+            vals = [
+                ol.role,
+                self.get_primer_name(ss.set_num, ol.role),
+                ol.span,
+                str(ol.length) if ol.length else "-",
+                self._fmt_stat(ol.tm, "", 2),
+                self._fmt_stat(ol.gc_percent, "%", 1),
+                self._fmt_stat(ol.penalty, "", 3),
+                self._fmt_stat(ol.self_any, th_unit, 2),
+                self._fmt_stat(ol.self_end, th_unit, 2),
+                self._fmt_stat(ol.hairpin, th_unit, 2),
+                self._fmt_stat(ol.end_stability, " kcal/mol", 2),
+            ]
+            for c_i, txt in enumerate(vals):
+                self.oligo_stats_table.setItem(r_i, c_i, QTableWidgetItem(txt))
+        self.oligo_stats_table.resizeColumnsToContents()
+
+        combo_title = "Triple (Pair + Probe) Stats" if ss.internal is not None else "Pair Stats"
+        items: list[str] = [
+            f"<b>Product Size:</b> {ss.product_size} bp" if ss.product_size else "<b>Product Size:</b> -",
+            f"<b>Product Tm:</b> {self._fmt_stat(ss.product_tm, ' °C', 1)}",
+            f"<b>Pair Penalty:</b> {self._fmt_stat(ss.pair_penalty, '', 3)}",
+        ]
+        if ss.internal is not None:
+            items.append(f"<b>Triple Penalty (Pair+Probe):</b> {self._fmt_stat(ss.triple_penalty, '', 3)}")
+        items.append(f"<b>|Fwd - Rev| Tm Diff:</b> {self._fmt_stat(ss.tm_diff, ' °C', 2)}")
+        if ss.internal is not None:
+            items.append(f"<b>Probe - Avg Primer Tm:</b> {self._fmt_stat(ss.probe_tm_delta, ' °C', 2)}")
+        items.append(f"<b>Pair Compl (Any):</b> {self._fmt_stat(ss.compl_any, th_unit, 2)}")
+        items.append(f"<b>Pair Compl (3' End):</b> {self._fmt_stat(ss.compl_end, th_unit, 2)}")
+        if ss.template_mispriming is not None:
+            items.append(f"<b>Template Mispriming:</b> {self._fmt_stat(ss.template_mispriming, th_unit, 2)}")
+
+        self.pair_stats_lbl.setText(f"<b>{combo_title}:</b> " + " &nbsp;|&nbsp; ".join(items))
+
     def _selected_primer3_set_numbers(self) -> set[int]:
         if self.job_result is None:
             return set()
@@ -762,7 +981,17 @@ class QtToolJobRunnerDialog(QDialog):
             for ann in anns:
                 m = re.search(r"\[Set#(\d+)\]", ann.notes or "")
                 if m and int(m.group(1)) in selected_sets:
-                    matched.append(ann)
+                    s_num = int(m.group(1))
+                    cloned = ann.clone()
+                    if cloned.category == "Probe":
+                        p_name = self.get_primer_name(s_num, "Probe")
+                    elif cloned.strand == "-":
+                        p_name = self.get_primer_name(s_num, "R")
+                    else:
+                        p_name = self.get_primer_name(s_num, "F")
+                    cloned.name = p_name
+                    cloned.label = p_name
+                    matched.append(cloned)
             if matched:
                 filtered[rec_name] = matched
         self.on_apply_annotations(filtered)
@@ -794,7 +1023,7 @@ class QtToolJobRunnerDialog(QDialog):
             if fwd_raw and fwd_raw != "-":
                 out_recs.append(
                     SequenceRecord.from_str(
-                        f"{seq_name}_Set{set_num}_Fwd",
+                        self.get_primer_name(int(set_num), "F"),
                         fwd_raw,
                         description=f"Primer3 Set {set_num} Forward primer (Tm={row[3]}C)",
                     )
@@ -802,7 +1031,7 @@ class QtToolJobRunnerDialog(QDialog):
             if rev_raw and rev_raw != "-":
                 out_recs.append(
                     SequenceRecord.from_str(
-                        f"{seq_name}_Set{set_num}_Rev",
+                        self.get_primer_name(int(set_num), "R"),
                         rev_raw,
                         description=f"Primer3 Set {set_num} Reverse primer (Tm={row[7]}C)",
                     )
@@ -810,7 +1039,7 @@ class QtToolJobRunnerDialog(QDialog):
             if probe_raw and probe_raw != "-":
                 out_recs.append(
                     SequenceRecord.from_str(
-                        f"{seq_name}_Set{set_num}_Probe",
+                        self.get_primer_name(int(set_num), "Probe"),
                         probe_raw,
                         description=f"Primer3 Set {set_num} Probe (Tm={row[11]}C, GC={row[12]})",
                     )
@@ -838,7 +1067,16 @@ class QtToolJobRunnerDialog(QDialog):
         delim = "," if path.lower().endswith(".csv") else "	"
         with open(path, "w", encoding="utf-8", newline="") as fh:
             writer = csv.writer(fh, delimiter=delim)
-            writer.writerow(self.job_result.columns)
-            for row in self.job_result.tabular_rows:
-                writer.writerow(row)
+            if self._is_primer3:
+                writer.writerow(list(self.job_result.columns) + ["Fwd Name", "Rev Name", "Probe Name"])
+                for row in self.job_result.tabular_rows:
+                    sn = int(row[0])
+                    f_nm = self.get_primer_name(sn, "F") if str(row[2] or "-") != "-" else "-"
+                    r_nm = self.get_primer_name(sn, "R") if str(row[6] or "-") != "-" else "-"
+                    p_nm = self.get_primer_name(sn, "Probe") if str(row[10] or "-") != "-" else "-"
+                    writer.writerow(list(row) + [f_nm, r_nm, p_nm])
+            else:
+                writer.writerow(self.job_result.columns)
+                for row in self.job_result.tabular_rows:
+                    writer.writerow(row)
         self.status_lbl.setText(f"Exported results to {path}")
