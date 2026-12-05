@@ -101,7 +101,7 @@ jobs:
             src/pybioedit/__main__.py
           mv dist/PyBioEdit dist/PyBioEdit-Linux-Ubuntu-x86_64
 
-       - name: Build standalone folder (Windows)
+      - name: Build standalone folder (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
