@@ -177,5 +177,58 @@ class TestPrimer3NonModalAndStatsV110(unittest.TestCase):
         self.assertIn("self.rev_name_ed = QLineEdit", td_src)
         self.assertIn("def _on_primer_name_edited", td_src)
 
+    def test_primer3_bindings_import_and_namespace_package_guard_v116(self) -> None:
+        import sys
+        import types
+        from unittest import mock
+
+        from pybioedit.models import SequenceRecord
+        from pybioedit.tools.base import ToolJobSpec
+        from pybioedit.tools import primer3_tool
+
+        # Source checks: explicit primer3.bindings spec & import
+        root = Path(__file__).resolve().parents[1]
+        p3t_src = (root / "src" / "pybioedit" / "tools" / "primer3_tool.py").read_text(encoding="utf-8")
+        self.assertIn('find_spec("primer3.bindings")', p3t_src)
+        self.assertIn("import primer3.bindings as primer3_bindings", p3t_src)
+        self.assertIn("primer3_bindings.design_primers(seq_args, global_args)", p3t_src)
+
+        # Namespace-only / missing bindings must report False cleanly without raising
+        with mock.patch("importlib.util.find_spec", return_value=None):
+            self.assertFalse(primer3_tool._has_primer3_bindings())
+        with mock.patch("importlib.util.find_spec", side_effect=ModuleNotFoundError("primer3")):
+            self.assertFalse(primer3_tool._has_primer3_bindings())
+
+        # _run_via_python_bindings must import primer3.bindings directly (not assume primer3.bindings attr)
+        fake_pkg = types.ModuleType("primer3")
+        fake_pkg.__path__ = []  # namespace/package without pre-attached .bindings attribute
+        fake_bindings = types.ModuleType("primer3.bindings")
+        called: list[tuple[dict, dict]] = []
+
+        def _fake_design(seq_args, global_args):
+            called.append((seq_args, global_args))
+            return {
+                "PRIMER_LEFT_0": (0, 20),
+                "PRIMER_RIGHT_0": (59, 20),
+                "PRIMER_LEFT_0_SEQUENCE": "ATGGTGCATCTGACTCCTGA",
+                "PRIMER_RIGHT_0_SEQUENCE": "TCACCACCAACTTCATCCAC",
+                "PRIMER_LEFT_0_TM": 60.0,
+                "PRIMER_RIGHT_0_TM": 60.0,
+                "PRIMER_LEFT_0_GC_PERCENT": 50.0,
+                "PRIMER_RIGHT_0_GC_PERCENT": 50.0,
+                "PRIMER_PAIR_0_PRODUCT_SIZE": 60,
+            }
+
+        fake_bindings.design_primers = _fake_design
+        rec = SequenceRecord.from_str("Template", "ATGGTGCATCTGACTCCTGAGGAGAAGTCTGCCGTTACTGCCCTGTGGGGCAAGGTGAAC")
+        spec = ToolJobSpec(tool_id="primer3_core", records=[rec])
+
+        with mock.patch.dict(sys.modules, {"primer3": fake_pkg, "primer3.bindings": fake_bindings}):
+            res = primer3_tool.Primer3Tool()._run_via_python_bindings(spec)
+
+        self.assertTrue(res.success)
+        self.assertEqual(len(called), 1)
+        self.assertEqual(len(res.tabular_rows), 1)
+
 if __name__ == "__main__":
     unittest.main()

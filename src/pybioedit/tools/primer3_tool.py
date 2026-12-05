@@ -24,7 +24,19 @@ from .primer3_config import (
     sanitize_dna_seq,
 )
 
-HAS_PRIMER3_PY: bool = importlib.util.find_spec("primer3") is not None
+def _has_primer3_bindings() -> bool:
+    """Return True only when the `primer3.bindings` submodule is actually importable.
+
+    Checking `primer3` alone can false-positive in PyInstaller bundles when only data
+    files (`--collect-data primer3`) were collected without compiled submodules.
+    """
+    try:
+        return importlib.util.find_spec("primer3.bindings") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+HAS_PRIMER3_PY: bool = _has_primer3_bindings()
 
 
 def config_from_params(params: dict[str, Any], template_len: int) -> Primer3Config:
@@ -172,7 +184,7 @@ class Primer3Tool(BaseLocalTool):
     def _run_via_python_bindings(
         self, spec: ToolJobSpec, progress_cb: ProgressCallback | None = None
     ) -> ToolJobResult:
-        import primer3
+        import primer3.bindings as primer3_bindings
 
         if not spec.records:
             raise ValueError("No sequence selected for Primer3.")
@@ -195,7 +207,7 @@ class Primer3Tool(BaseLocalTool):
             elif k.startswith("PRIMER_"):
                 global_args[k] = v
 
-        raw_res = primer3.bindings.design_primers(seq_args, global_args)
+        raw_res = primer3_bindings.design_primers(seq_args, global_args)
         anns, rows = extract_primers_from_primer3_dict(
             raw_res, rec.name, num_return=cfg.primer_num_return, cfg=cfg
         )
