@@ -93,19 +93,27 @@ jobs:
           python -m PyInstaller --onefile --windowed --noupx \
             --name PyBioEdit --paths src \
             --collect-data qtawesome \
-            --collect-data primer3 \
+            --collect-all primer3 \
+            --hidden-import primer3.bindings \
+            --hidden-import primer3.p3helpers \
+            --hidden-import primer3.thermoanalysis \
+            --hidden-import primer3.primerdesign \
             --add-data "src/pybioedit/bin:pybioedit/bin" \
             src/pybioedit/__main__.py
           mv dist/PyBioEdit dist/PyBioEdit-Linux-Ubuntu-x86_64
 
-      - name: Build standalone folder (Windows)
+       - name: Build standalone folder (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           python -m PyInstaller --onedir --windowed --noupx `
             --name PyBioEdit --paths src `
             --collect-data qtawesome `
-            --collect-data primer3 `
+            --collect-all primer3 `
+            --hidden-import primer3.bindings `
+            --hidden-import primer3.p3helpers `
+            --hidden-import primer3.thermoanalysis `
+            --hidden-import primer3.primerdesign `
             --add-data "src/pybioedit/bin;pybioedit/bin" `
             src/pybioedit/__main__.py
 
@@ -135,7 +143,11 @@ jobs:
           python -m PyInstaller --onedir --windowed --noupx \
             --name PyBioEdit --paths src \
             --collect-data qtawesome \
-            --collect-data primer3 \
+            --collect-all primer3 \
+            --hidden-import primer3.bindings \
+            --hidden-import primer3.p3helpers \
+            --hidden-import primer3.thermoanalysis \
+            --hidden-import primer3.primerdesign \
             --add-data "src/pybioedit/bin:pybioedit/bin" \
             --osx-bundle-identifier org.pybioedit.PyBioEdit \
             src/pybioedit/__main__.py
@@ -230,7 +242,11 @@ jobs:
           .venv/bin/python -m PyInstaller --onefile --windowed \
             --name PyBioEdit --paths src \
             --collect-data qtawesome \
-            --collect-data primer3 \
+            --collect-all primer3 \
+            --hidden-import primer3.bindings \
+            --hidden-import primer3.p3helpers \
+            --hidden-import primer3.thermoanalysis \
+            --hidden-import primer3.primerdesign \
             --add-data "src/pybioedit/bin:pybioedit/bin" \
             src/pybioedit/__main__.py
           mv dist/PyBioEdit dist/PyBioEdit-Linux-openSUSE-x86_64
