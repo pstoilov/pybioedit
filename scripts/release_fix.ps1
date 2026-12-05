@@ -87,10 +87,27 @@ if ($LASTEXITCODE -eq 0) {
     exit 1
 }
 
-# Run test suite unless skipped
+# Run test suite using unittest (matches scripts\apply_update.ps1)
 if (-not $SkipTests) {
-    Write-Host "==> Running test suite (pytest -v)..." -ForegroundColor Cyan
-    Invoke-Checked pytest @("-v")
+    Write-Host "==> Running test suite (unittest)..." -ForegroundColor Cyan
+    $prevPythonPath = $env:PYTHONPATH
+    $env:PYTHONPATH = "src"
+    try {
+        if (Test-Path ".venv\Scripts\python.exe") {
+            Invoke-Checked ".venv\Scripts\python.exe" @("-m", "unittest", "discover", "-s", "tests", "-v")
+        } elseif (Test-Path "venv\Scripts\python.exe") {
+            Invoke-Checked "venv\Scripts\python.exe" @("-m", "unittest", "discover", "-s", "tests", "-v")
+        } elseif (Get-Command python -ErrorAction SilentlyContinue) {
+            Invoke-Checked python @("-m", "unittest", "discover", "-s", "tests", "-v")
+        } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+            Invoke-Checked py @("-m", "unittest", "discover", "-s", "tests", "-v")
+        } else {
+            Write-Error "Could not find Python. Activate your virtual environment or re-run with -SkipTests."
+            exit 1
+        }
+    } finally {
+        $env:PYTHONPATH = $prevPythonPath
+    }
 }
 
 Write-Host "==> Committing fix on $ReleaseBranch..." -ForegroundColor Cyan
