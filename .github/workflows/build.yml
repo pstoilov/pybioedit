@@ -129,13 +129,6 @@ jobs:
           & $signtool sign /f $certPath /p $env:WIN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\PyBioEdit\PyBioEdit.exe
           Remove-Item $certPath -Force
 
-      - name: Package Windows zip
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Compress-Archive -Path dist/PyBioEdit -DestinationPath dist/PyBioEdit-Windows-x64.zip -Force
-          Remove-Item -Recurse -Force dist/PyBioEdit
-
       - name: Build standalone app bundle (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -178,17 +171,26 @@ jobs:
           xcrun stapler staple dist/PyBioEdit.app
           rm -f "$CERT_PATH" "$RUNNER_TEMP/notarize.zip"
 
-      - name: Package macOS .app bundle
-        if: runner.os == 'macOS'
-        run: |
-          ditto -c -k --sequesterRsrc --keepParent dist/PyBioEdit.app dist/PyBioEdit-macOS-arm64.zip
-          rm -rf dist/PyBioEdit.app dist/PyBioEdit
-
-      - name: Upload artifact
+      - name: Upload artifact (Linux)
+        if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
         with:
-          name: PyBioEdit-${{ runner.os }}
-          path: dist/
+          name: PyBioEdit-Linux-Ubuntu-x86_64
+          path: dist/PyBioEdit-Linux-Ubuntu-x86_64
+
+      - name: Upload artifact (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PyBioEdit-Windows-x64
+          path: dist/PyBioEdit
+
+      - name: Upload artifact (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PyBioEdit-macOS-arm64
+          path: dist/PyBioEdit.app
 
   test-and-bundle-opensuse:
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_opensuse }}
@@ -254,7 +256,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: PyBioEdit-openSUSE-Leap
-          path: dist/
+          path: dist/PyBioEdit-Linux-openSUSE-x86_64
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -264,18 +266,24 @@ jobs:
       contents: write
 
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
-          path: release-assets
-          merge-multiple: true
+          path: raw-artifacts
 
-      - name: Generate SHA256 checksums
-        working-directory: release-assets
-        run: sha256sum * > SHA256SUMS.txt
+      - name: Assemble distribution binaries in dist/
+        run: |
+          mkdir -p dist
+          cp raw-artifacts/PyBioEdit-Linux-Ubuntu-x86_64/PyBioEdit-Linux-Ubuntu-x86_64 dist/
+          cp raw-artifacts/PyBioEdit-openSUSE-Leap/PyBioEdit-Linux-openSUSE-x86_64 dist/
+          (cd raw-artifacts/PyBioEdit-Windows-x64 && zip -r ../../dist/PyBioEdit-Windows-x64.zip .)
+          (cd raw-artifacts/PyBioEdit-macOS-arm64 && zip -ry ../../dist/PyBioEdit-macOS-arm64.zip .)
+          (cd dist && sha256sum * > SHA256SUMS.txt)
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: release-assets/*
+          files: dist/*
