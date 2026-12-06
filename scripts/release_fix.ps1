@@ -33,6 +33,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$WorkflowFile = ".github/workflows/build.yml"
 
 function Invoke-Checked {
     param(
@@ -44,6 +45,19 @@ function Invoke-Checked {
     if ($LASTEXITCODE -ne 0) {
         throw "Command failed with exit code ${LASTEXITCODE}: $FilePath $($Arguments -join ' ')"
     }
+}
+
+function Find-Python {
+    if (Test-Path ".venv\Scripts\python.exe") {
+        return ".venv\Scripts\python.exe"
+    } elseif (Test-Path "venv\Scripts\python.exe") {
+        return "venv\Scripts\python.exe"
+    } elseif (Get-Command python -ErrorAction SilentlyContinue) {
+        return "python"
+    } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+        return "py"
+    }
+    return $null
 }
 
 # Verify inside a Git repository
@@ -87,24 +101,30 @@ if ($LASTEXITCODE -eq 0) {
     exit 1
 }
 
+$pythonBin = Find-Python
+
+# Validate GitHub Actions workflow YAML before committing
+if (Test-Path $WorkflowFile) {
+    if ($null -ne $pythonBin) {
+        Write-Host "==> Checking YAML syntax ($WorkflowFile)..." -ForegroundColor Cyan
+        $yamlCheck = "import sys`ntry:`n    import yaml`nexcept ImportError:`n    print('Warning: PyYAML not installed; skipping YAML syntax check.', file=sys.stderr)`n    sys.exit(0)`nwith open(sys.argv[1], encoding='utf-8') as fh:`n    yaml.safe_load(fh)`nprint('YAML syntax OK: ' + sys.argv[1])"
+        Invoke-Checked $pythonBin @("-c", $yamlCheck, $WorkflowFile)
+    } else {
+        Write-Host "Warning: Python not found; skipping YAML syntax check." -ForegroundColor Yellow
+    }
+}
+
 # Run test suite using unittest (matches scripts\apply_update.ps1)
 if (-not $SkipTests) {
+    if ($null -eq $pythonBin) {
+        Write-Error "Could not find Python. Activate your virtual environment or re-run with -SkipTests."
+        exit 1
+    }
     Write-Host "==> Running test suite (unittest)..." -ForegroundColor Cyan
     $prevPythonPath = $env:PYTHONPATH
     $env:PYTHONPATH = "src"
     try {
-        if (Test-Path ".venv\Scripts\python.exe") {
-            Invoke-Checked ".venv\Scripts\python.exe" @("-m", "unittest", "discover", "-s", "tests", "-v")
-        } elseif (Test-Path "venv\Scripts\python.exe") {
-            Invoke-Checked "venv\Scripts\python.exe" @("-m", "unittest", "discover", "-s", "tests", "-v")
-        } elseif (Get-Command python -ErrorAction SilentlyContinue) {
-            Invoke-Checked python @("-m", "unittest", "discover", "-s", "tests", "-v")
-        } elseif (Get-Command py -ErrorAction SilentlyContinue) {
-            Invoke-Checked py @("-m", "unittest", "discover", "-s", "tests", "-v")
-        } else {
-            Write-Error "Could not find Python. Activate your virtual environment or re-run with -SkipTests."
-            exit 1
-        }
+        Invoke-Checked $pythonBin @("-m", "unittest", "discover", "-s", "tests", "-v")
     } finally {
         $env:PYTHONPATH = $prevPythonPath
     }
