@@ -14,6 +14,7 @@ COMMIT_MSG=""
 RELEASE_TAG=""
 STAGE_ALL=false
 SKIP_TESTS=false
+WORKFLOW_FILE=".github/workflows/build.yml"
 
 usage() {
     cat <<'EOF'
@@ -25,9 +26,23 @@ Options:
   -a, --all                   Stage all modified and untracked files (git add -A)
       --release-branch <br>   Release branch name (default: release/v1.0)
       --main-branch <br>      Main branch name (default: main)
-      --skip-tests            Skip running pytest before committing
+      --skip-tests            Skip running tests before committing
   -h, --help                  Show this help message
 EOF
+}
+
+find_python() {
+    if [[ -x ".venv/bin/python" ]]; then
+        echo ".venv/bin/python"
+    elif [[ -x "venv/bin/python" ]]; then
+        echo "venv/bin/python"
+    elif command -v python3 >/dev/null 2>&1; then
+        echo "python3"
+    elif command -v python >/dev/null 2>&1; then
+        echo "python"
+    else
+        return 1
+    fi
 }
 
 while [[ $# -gt 0 ]]; do
@@ -108,9 +123,36 @@ if git diff --cached --quiet; then
     exit 1
 fi
 
+# Validate GitHub Actions workflow YAML before committing
+if [[ -f "$WORKFLOW_FILE" ]]; then
+    if PYTHON_BIN="$(find_python)"; then
+        echo "==> Checking YAML syntax ($WORKFLOW_FILE)..."
+        "$PYTHON_BIN" -c '
+import sys
+try:
+    import yaml
+except ImportError:
+    print("Warning: PyYAML not installed; skipping YAML syntax check.", file=sys.stderr)
+    sys.exit(0)
+with open(sys.argv[1], encoding="utf-8") as fh:
+    yaml.safe_load(fh)
+print(f"YAML syntax OK: {sys.argv[1]}")
+' "$WORKFLOW_FILE"
+    else
+        echo "Warning: Python not found; skipping YAML syntax check." >&2
+    fi
+fi
+
 if [[ "$SKIP_TESTS" == false ]]; then
-    echo "==> Running test suite (pytest -v)..."
-    pytest -v
+    echo "==> Running test suite..."
+    if command -v pytest >/dev/null 2>&1; then
+        pytest -v
+    elif PYTHON_BIN="$(find_python)"; then
+        PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON_BIN" -m unittest discover -s tests -v
+    else
+        echo "Error: Could not find pytest or Python. Activate your virtual environment or re-run with --skip-tests." >&2
+        exit 1
+    fi
 fi
 
 echo "==> Committing fix on $RELEASE_BRANCH..."
@@ -123,7 +165,7 @@ git push origin "$RELEASE_BRANCH"
 
 if [[ -n "$RELEASE_TAG" ]]; then
     echo "==> Tagging $RELEASE_TAG and pushing tag..."
-    git tag -a "$RELEASE_TAG" -m "PyBioEdit $RELEASE_TAG — $COMMIT_MSG"
+    git tag -a "$RELEASE_TAG" -m "PyBioEdit $RELEASE_TAG - $COMMIT_MSG"
     git push origin "$RELEASE_TAG"
 fi
 

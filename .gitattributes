@@ -1,0 +1,41 @@
+# Default: auto-detect text files and normalize to LF in the repo
+* text=auto
+
+# Enforce LF on source code, configs, workflows, patches, and shell scripts
+*.py text eol=lf
+*.pyi text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.sh text eol=lf
+*.patch text eol=lf
+*.diff text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Bioinformatics example/test data files
+*.gb text eol=lf
+*.gbk text eol=lf
+*.fa text eol=lf
+*.fasta text eol=lf
+*.aln text eol=lf
+
+# Keep CRLF for Windows PowerShell and batch scripts
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Prevent Git from modifying binary assets and compiled extensions
+*.exe binary
+*.dll binary
+*.pyd binary
+*.so binary
+*.dylib binary
+*.png binary
+*.ico binary
+*.icns binary
+*.zip binary
+*.whl binary
