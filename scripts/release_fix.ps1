@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-Commit a bug fix on release/v1.0, optionally tag a patch release,
-and cherry-pick the fix onto main.
+Commit a bug fix on main, cherry-pick it onto release/v1.0,
+and optionally tag a patch release on release/v1.0.
 
 .DESCRIPTION
 Intended location: scripts\release_fix.ps1
@@ -10,7 +10,7 @@ Intended location: scripts\release_fix.ps1
 .\scripts\release_fix.ps1 -Message "Fix Primer3 Windows bundle"
 
 .EXAMPLE
-.\scripts\release_fix.ps1 -m "Fix Primer3 Windows bundle" -t v1.0.1 -a
+.\scripts\release_fix.ps1 -m "Fix Primer3 Windows bundle" -t v1.0.2 -a
 #>
 
 [CmdletBinding()]
@@ -25,9 +25,9 @@ param(
     [Alias("a")]
     [switch]$All,
 
-    [string]$ReleaseBranch = "release/v1.0",
-
     [string]$MainBranch = "main",
+
+    [string]$ReleaseBranch = "release/v1.0",
 
     [switch]$SkipTests
 )
@@ -55,15 +55,15 @@ if ($LASTEXITCODE -ne 0) {
 
 # Verify current branch
 $currentBranch = (git branch --show-current).Trim()
-if ($currentBranch -ne $ReleaseBranch) {
-    Write-Error "Currently on '$currentBranch'. Switch to '$ReleaseBranch' first:`n  git checkout $ReleaseBranch"
+if ($currentBranch -ne $MainBranch) {
+    Write-Error "Currently on '$currentBranch'. Switch to '$MainBranch' first:`n  git checkout $MainBranch"
     exit 1
 }
 
 # Validate optional tag
 if ($Tag -ne "") {
     if (-not $Tag.StartsWith("v")) {
-        Write-Error "Tag '$Tag' should start with 'v' (e.g. v1.0.1) to trigger GitHub Releases."
+        Write-Error "Tag '$Tag' should start with 'v' (e.g. v1.0.2) to trigger GitHub Releases."
         exit 1
     }
     git rev-parse -q --verify "refs/tags/$Tag" *> $null
@@ -110,45 +110,49 @@ if (-not $SkipTests) {
     }
 }
 
-Write-Host "==> Committing fix on $ReleaseBranch..." -ForegroundColor Cyan
+Write-Host "==> Committing fix on $MainBranch..." -ForegroundColor Cyan
 Invoke-Checked git @("commit", "-m", $Message)
 $commitHash = (git rev-parse --short HEAD).Trim()
-Write-Host "Created commit $commitHash on $ReleaseBranch."
+Write-Host "Created commit $commitHash on $MainBranch."
+
+Write-Host "==> Pushing $MainBranch to origin..." -ForegroundColor Cyan
+Invoke-Checked git @("push", "origin", $MainBranch)
+
+Write-Host "==> Cherry-picking $commitHash onto $ReleaseBranch..." -ForegroundColor Cyan
+Invoke-Checked git @("checkout", $ReleaseBranch)
+Invoke-Checked git @("pull", "--ff-only", "origin", $ReleaseBranch)
+
+git cherry-pick $commitHash
+if ($LASTEXITCODE -ne 0) {
+    Write-Host ""
+    Write-Host "Cherry-pick conflict on $ReleaseBranch while applying $commitHash." -ForegroundColor Red
+    Write-Host "Resolve the conflicts, then run:" -ForegroundColor Yellow
+    Write-Host "  git cherry-pick --continue"
+    Write-Host "  git push origin $ReleaseBranch"
+    if ($Tag -ne "") {
+        Write-Host "  git tag -a $Tag -m `"PyBioEdit $Tag - $Message`""
+        Write-Host "  git push origin $Tag"
+    }
+    Write-Host "  git checkout $MainBranch"
+    exit 1
+}
 
 Write-Host "==> Pushing $ReleaseBranch to origin..." -ForegroundColor Cyan
 Invoke-Checked git @("push", "origin", $ReleaseBranch)
 
 if ($Tag -ne "") {
-    Write-Host "==> Tagging $Tag and pushing tag..." -ForegroundColor Cyan
+    Write-Host "==> Tagging $Tag on $ReleaseBranch and pushing tag..." -ForegroundColor Cyan
     Invoke-Checked git @("tag", "-a", $Tag, "-m", "PyBioEdit $Tag - $Message")
     Invoke-Checked git @("push", "origin", $Tag)
 }
 
-Write-Host "==> Cherry-picking $commitHash onto $MainBranch..." -ForegroundColor Cyan
+Write-Host "==> Returning to $MainBranch..." -ForegroundColor Cyan
 Invoke-Checked git @("checkout", $MainBranch)
-Invoke-Checked git @("pull", "--ff-only", "origin", $MainBranch)
-
-git cherry-pick $commitHash
-if ($LASTEXITCODE -ne 0) {
-    Write-Host ""
-    Write-Host "Cherry-pick conflict on $MainBranch while applying $commitHash." -ForegroundColor Red
-    Write-Host "Resolve the conflicts, then run:" -ForegroundColor Yellow
-    Write-Host "  git cherry-pick --continue"
-    Write-Host "  git push origin $MainBranch"
-    Write-Host "  git checkout $ReleaseBranch"
-    exit 1
-}
-
-Write-Host "==> Pushing $MainBranch to origin..." -ForegroundColor Cyan
-Invoke-Checked git @("push", "origin", $MainBranch)
-
-Write-Host "==> Returning to $ReleaseBranch..." -ForegroundColor Cyan
-Invoke-Checked git @("checkout", $ReleaseBranch)
 
 Write-Host ""
 Write-Host "Done!" -ForegroundColor Green
 Write-Host "  Commit:  $commitHash ($Message)"
-Write-Host "  Updated: $ReleaseBranch, $MainBranch"
+Write-Host "  Updated: $MainBranch, $ReleaseBranch"
 if ($Tag -ne "") {
-    Write-Host "  Tagged:  $Tag (GitHub Actions release workflow triggered)"
+    Write-Host "  Tagged:  $Tag on $ReleaseBranch (GitHub Actions release workflow triggered)"
 }
