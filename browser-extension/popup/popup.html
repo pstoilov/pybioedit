@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { font-family: system-ui, sans-serif; width: 260px; margin: 12px; font-size: 13px; }
+    #status { font-weight: 600; margin-bottom: 10px; }
+    .ok { color: #1a7f37; }
+    .err { color: #cf222e; }
+    button { width: 100%; margin: 4px 0; padding: 8px; cursor: pointer; }
+    #log { margin-top: 8px; font-size: 12px; color: #555; }
+  </style>
+</head>
+<body>
+  <div id="status">Checking PyBioEdit...</div>
+  <div id="site"></div>
+  <button id="btn-inject" disabled>Pull Sequence from PyBioEdit</button>
+  <button id="btn-extract" disabled>Send Page Data to PyBioEdit</button>
+  <div id="log"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
