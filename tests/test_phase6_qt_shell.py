@@ -13,18 +13,13 @@ from pybioedit.ui_qt.icons import QT_ICON_MAP
 
 
 class TestQtShellPhase3(unittest.TestCase):
-    def test_cli_parser_supports_backend_flag(self) -> None:
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("PYBIOEDIT_BACKEND", None)
-            parser = build_arg_parser()
-            ns_default = parser.parse_args([])
-            self.assertEqual(ns_default.backend, "qt")
-        ns_qt = parser.parse_args(["--backend", "qt", "sample.fasta"])
-        self.assertEqual(ns_qt.backend, "qt")
-        self.assertEqual(ns_qt.files, ["sample.fasta"])
+    def test_cli_parser_accepts_files(self) -> None:
+        parser = build_arg_parser()
+        ns_empty = parser.parse_args([])
+        self.assertEqual(ns_empty.files, [])
 
-        ns_tk = parser.parse_args(["--backend", "tk"])
-        self.assertEqual(ns_tk.backend, "tk")
+        ns_files = parser.parse_args(["sample.fasta", "trace.ab1"])
+        self.assertEqual(ns_files.files, ["sample.fasta", "trace.ab1"])
 
     def test_qtawesome_icon_registry_and_pyproject_extras(self) -> None:
         required_keys = (

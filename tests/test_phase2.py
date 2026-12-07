@@ -1,9 +1,10 @@
-"""Unit and GUI integration tests for Phase 2: Plasmid & Feature Schematics."""
+"""Unit tests for Phase 2: Plasmid & Feature Schematics."""
 
 from __future__ import annotations
 
 import unittest
 
+from pybioedit.io import render_plasmid_map_svg
 from pybioedit.models import (
     SequenceAnnotation,
     SequenceRecord,
@@ -11,7 +12,6 @@ from pybioedit.models import (
     build_linear_map_layout,
     filter_restriction_sites,
 )
-from pybioedit.ui.plasmid_map_window import render_plasmid_map_svg
 
 
 class TestPhase2PlasmidMap(unittest.TestCase):
@@ -82,42 +82,6 @@ class TestPhase2PlasmidMap(unittest.TestCase):
         self.assertTrue(svg_lin.startswith("<svg "))
         self.assertIn("pTestVector (120 bp, circular)", svg_lin)
         self.assertIn("AmpR", svg_lin)
-
-    def test_plasmid_map_gui_window_and_jump_wiring(self) -> None:
-        try:
-            import tkinter as tk
-            from pybioedit.ui.main_window import PyBioEditSession
-        except Exception as exc:
-            self.skipTest(f"Tkinter unavailable: {exc}")
-
-        try:
-            root = tk.Tk()
-            root.withdraw()
-        except tk.TclError as exc:
-            self.skipTest(f"No display available: {exc}")
-
-        try:
-            rec = self._sample_plasmid()
-            session = PyBioEditSession(root=root)
-            win = session.new_window(records=[rec], load_demo=False)
-            win.update_idletasks()
-
-            map_win = win.open_plasmid_map(0)
-            self.assertIsNotNone(map_win)
-            map_win.update_idletasks()
-            self.assertEqual(map_win.map_mode_var.get(), "circular")
-
-            map_win.map_mode_var.set("linear")
-            map_win.redraw()
-            map_win.update_idletasks()
-
-            # Trigger jump callback to open SequenceEditorWindow at bp 31 (BamHI site)
-            self.assertIsNotNone(map_win.on_jump_to_position)
-            map_win.on_jump_to_position(31)
-            map_win.destroy()
-            win.destroy()
-        finally:
-            root.destroy()
 
 
 if __name__ == "__main__":
