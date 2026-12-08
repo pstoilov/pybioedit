@@ -1,6 +1,6 @@
 # PyBioEdit
 
-Cross-platform sequence alignment and Sanger chromatogram (`.ab1`/`.abi`/`.scf`) editor built on Python's standard library (`tkinter` + `struct`).
+Cross-platform sequence alignment, molecular cloning, and Sanger chromatogram (`.ab1`/`.abi`/`.scf`) editor built with Python and PySide6 (Qt6).
 
 ## Features
 - **Multi-Format Alignment I/O:** Reads FASTA, Clustal (`.aln`), GenBank (`.gb`/`.gbk`), and PHYLIP (`.phy`); writes FASTA, Clustal, and publication-grade vector SVG.

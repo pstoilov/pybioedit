@@ -23,8 +23,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import __version__
 from ..config.keybindings import DEFAULT_KEYBINDINGS, tk_shortcut_to_portable
 from ..config.preferences import UserPreferences, load_preferences
+from ..connector_qt import ConnectorBridge
 from ..controllers import AlignmentController
 from ..io.alignment_io import render_alignment_svg
 from pathlib import Path
@@ -1312,6 +1314,219 @@ class QtMainWindow(QMainWindow):
         runner.show()
         self._child_windows.append(runner)
 
+    def get_selection_for_connector(self, doc_id: str | None = None) -> dict:
+        """Return active sequence/block selection and open documents for the browser connector."""
+        return build_connector_selection_payload([self], active_window=self, doc_id=doc_id)
+
+    def _launch_tool_runner(
+        self,
+        plugin,
+        spec,
+        title_override: str | None = None,
+    ):
+        from .tool_dialogs import QtToolJobRunnerDialog
+
+        def _apply_anns(ann_map: dict) -> None:
+            self.controller.push_undo()
+            for rec in self.controller.records:
+                if rec.name in ann_map:
+                    rec.annotations.extend(a.clone() for a in ann_map[rec.name])
+            self.canvas.viewport().update()
+
+        def _open_new(recs: list[SequenceRecord], win_title: str) -> None:
+            win = QtMainWindow(records=recs, current_file=win_title, preferences=self.preferences)
+            win.show()
+            self._child_windows.append(win)
+
+        def _append(recs: list[SequenceRecord]) -> None:
+            self.controller.push_undo()
+            self.controller.records.extend(r.clone() for r in recs)
+            self._refresh_canvas()
+
+        runner = QtToolJobRunnerDialog(
+            plugin=plugin,
+            spec=spec,
+            preferences=self.preferences,
+            on_apply_annotations=_apply_anns,
+            on_open_new_records=_open_new,
+            on_append_records=_append,
+            parent=self,
+        )
+        if title_override:
+            runner.setWindowTitle(f"PyBioEdit — {title_override}")
+        runner.show()
+        self._child_windows.append(runner)
+        return runner
+
+    def handle_browser_import(self, data: dict, job_id: str) -> None:
+        """Handle an incoming browser extension import payload on the Qt GUI thread."""
+        from ..connector_imports import build_import_job_spec
+        from ..tools import create_default_tool_registry
+
+        source = str(data.get("source") or "unknown")
+        self._last_connector_import = (data, job_id)
+
+        try:
+            tool_id, spec, display_label = build_import_job_spec(
+                data, records=self.controller.records
+            )
+        except ValueError as exc:
+            self.statusBar().showMessage(f"Browser import error ({source}): {exc}", 6000)
+            return
+
+        reg = create_default_tool_registry()
+        plugin = reg.get(tool_id)
+        if plugin is None:
+            self.statusBar().showMessage(
+                f"Browser import unavailable: tool '{tool_id}' is not registered.", 6000
+            )
+            return
+
+        self.statusBar().showMessage(f"Starting {display_label} ({job_id})...", 5000)
+        self._launch_tool_runner(plugin, spec, title_override=display_label)
+
+
+def build_connector_selection_payload(
+    windows: list[QtMainWindow],
+    active_window: QtMainWindow | None = None,
+    doc_id: str | None = None,
+) -> dict:
+    """Build the /api/v1/selection JSON payload from open QtMainWindow instances."""
+    open_docs: list[dict] = []
+    target_win: QtMainWindow | None = None
+    explicit_row: int | None = None
+
+    for w_idx, win in enumerate(windows):
+        for r_idx, rec in enumerate(win.controller.records):
+            rec_id = f"{w_idx}:{r_idx}"
+            molecule = "protein" if rec.is_toggled_protein else "dna"
+            open_docs.append(
+                {
+                    "id": rec_id,
+                    "name": rec.name,
+                    "length": len(rec),
+                    "molecule": molecule,
+                }
+            )
+            if doc_id is not None and doc_id == rec_id:
+                target_win = win
+                explicit_row = r_idx
+
+    if target_win is None:
+        target_win = active_window if active_window in windows else (windows[-1] if windows else None)
+    if target_win is None or not target_win.controller.records:
+        return {
+            "active": None,
+            "selected": [],
+            "count": 0,
+            "fasta": "",
+            "open_documents": open_docs,
+        }
+
+    records = target_win.controller.records
+    blk = target_win.controller.normalized_block_selection()
+
+    if explicit_row is not None:
+        target_rows = [explicit_row]
+    elif blk is not None:
+        target_rows = [r for r in range(blk[0], blk[1] + 1) if 0 <= r < len(records)]
+    else:
+        sel_rows = [r for r in target_win._target_rows() if 0 <= r < len(records)]
+        if sel_rows:
+            target_rows = sel_rows
+        else:
+            target_rows = [max(0, min(target_win.controller.cursor_row, len(records) - 1))]
+
+    win_idx = windows.index(target_win) if target_win in windows else 0
+    selected_items: list[dict] = []
+
+    for row_idx in target_rows:
+        rec = records[row_idx]
+        is_sub = False
+        seq_range = None
+        if explicit_row is None and blk is not None and blk[0] <= row_idx <= blk[1]:
+            raw_slice = "".join(rec.seq[blk[2] : min(len(rec), blk[3] + 1)])
+            seq_str = "".join(ch for ch in raw_slice if ch not in ("-", ".", " "))
+            is_sub = True
+            seq_range = {"start": blk[2] + 1, "end": blk[3] + 1}
+        else:
+            seq_str = "".join(ch for ch in rec.seq if ch not in ("-", ".", " "))
+
+        header = f"{rec.name}:{seq_range['start']}-{seq_range['end']}" if seq_range else rec.name
+        selected_items.append(
+            {
+                "id": f"{win_idx}:{row_idx}",
+                "name": rec.name,
+                "molecule": "protein" if rec.is_toggled_protein else "dna",
+                "topology": getattr(rec, "topology", "linear"),
+                "is_subselection": is_sub,
+                "range": seq_range,
+                "sequence": seq_str,
+                "fasta": f">{header}\n{seq_str}",
+            }
+        )
+
+    combined_fasta = "\n".join(item["fasta"] for item in selected_items)
+    return {
+        "active": selected_items[0] if selected_items else None,
+        "selected": selected_items,
+        "count": len(selected_items),
+        "fasta": combined_fasta,
+        "open_documents": open_docs,
+    }
+
+
+def _start_app_connector(
+    app: QApplication,
+    windows: list[QtMainWindow],
+    preferences: UserPreferences | None = None,
+) -> ConnectorBridge:
+    """Start a single application-wide ConnectorBridge bound to the QApplication lifecycle."""
+
+    def _open_windows() -> list[QtMainWindow]:
+        live = [w for w in app.topLevelWidgets() if isinstance(w, QtMainWindow) and w.isVisible()]
+        return live if live else list(windows)
+
+    def _active_window() -> QtMainWindow | None:
+        act = app.activeWindow()
+        if isinstance(act, QtMainWindow):
+            return act
+        live = _open_windows()
+        return live[-1] if live else None
+
+    def _provide_selection(doc_id: str | None) -> dict:
+        return build_connector_selection_payload(
+            _open_windows(),
+            active_window=_active_window(),
+            doc_id=doc_id,
+        )
+
+    def _on_import(data: dict, job_id: str) -> None:
+        win = _active_window()
+        if win is None:
+            win = QtMainWindow(preferences=preferences or load_preferences())
+            win.show()
+            windows.append(win)
+        win.handle_browser_import(data, job_id)
+        win.raise_()
+        win.activateWindow()
+
+    def _on_status(_running: bool, message: str) -> None:
+        win = _active_window()
+        if win is not None:
+            win.statusBar().showMessage(message, 4000)
+
+    bridge = ConnectorBridge(
+        app_version=__version__,
+        selection_provider=_provide_selection,
+        parent=app,
+    )
+    bridge.import_requested.connect(_on_import)
+    bridge.status_changed.connect(_on_status)
+    app.aboutToQuit.connect(bridge.stop)
+    bridge.start()
+    return bridge
+
 
 def launch_qt_app(files: list[str] | None = None) -> int:
     """Create the QApplication with HiDPI PassThrough rounding and open QtMainWindow(s)."""
@@ -1335,5 +1550,8 @@ def launch_qt_app(files: list[str] | None = None) -> int:
         win = QtMainWindow(preferences=prefs)
         win.show()
         windows.append(win)
+
+    connector = _start_app_connector(app, windows, preferences=prefs)
+    app._pybioedit_connector = connector  # type: ignore[attr-defined]
 
     return int(app.exec())

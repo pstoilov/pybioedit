@@ -73,14 +73,7 @@ class NcbiBlastOnlineTool(BaseToolPlugin):
         cancel_event: threading.Event | None = None,
         progress_cb: ProgressCallback | None = None,
     ) -> ToolJobResult:
-        if not spec.records:
-            raise ValueError("No sequence selected for NCBI Online BLAST.")
-
-        idx = max(0, min(len(spec.records) - 1, spec.target_record_index))
-        rec: SequenceRecord = spec.records[idx]
-        clean_seq = rec.ungapped_sequence_str
-        if not clean_seq:
-            raise ValueError("Selected query sequence is empty.")
+        existing_rid = str(spec.params.get("rid") or "").strip()
 
         program = str(spec.params.get("program") or "blastn").strip().lower()
         if program not in ("blastn", "blastp", "blastx", "tblastn", "tblastx"):
@@ -88,51 +81,67 @@ class NcbiBlastOnlineTool(BaseToolPlugin):
 
         default_db = "nr" if program in ("blastp", "blastx") else "nt"
         database = str(spec.params.get("database") or default_db).strip()
-        evalue = float(spec.params.get("evalue", 1e-3))
+        default_evalue = 1000.0 if existing_rid else 1e-3
+        evalue = float(spec.params.get("evalue", default_evalue))
         min_id = float(spec.params.get("min_identity", 0.0))
-        hitlist_size = int(spec.params.get("max_target_seqs", 20))
+        hitlist_size = int(spec.params.get("max_target_seqs", 50 if existing_rid else 20))
         poll_interval = float(spec.params.get("poll_interval_sec", 4.0))
         max_wait_sec = float(spec.params.get("max_wait_sec", 300.0))
         base_url = str(spec.params.get("endpoint_url") or NCBI_QBLAST_URL)
 
-        query_fasta = f">{rec.name}\n{clean_seq}\n"
-        put_fields: dict[str, str] = {
-            "CMD": "Put",
-            "PROGRAM": program,
-            "DATABASE": database,
-            "QUERY": query_fasta,
-            "EXPECT": str(evalue),
-            "HITLIST_SIZE": str(hitlist_size),
-            "FORMAT_TYPE": "XML",
-        }
-        if prefs is not None:
-            if prefs.ncbi_email:
-                put_fields["EMAIL"] = prefs.ncbi_email
-            if prefs.ncbi_api_key:
-                put_fields["API_KEY"] = prefs.ncbi_api_key
-
-        if progress_cb is not None:
-            progress_cb(f"Submitting {rec.name} to NCBI QBLAST ({program} / {database})...")
-
         verify_ssl = bool(spec.params.get("verify_ssl", prefs.verify_ssl if prefs is not None else True))
         requester = self._custom_requester or _make_http_requester(verify_ssl=verify_ssl)
-        put_body = urlencode(put_fields).encode("utf-8")
-        put_resp = requester(base_url, put_body, 30.0)
-        rid, rtoe = parse_qblast_rid_info(put_resp)
-        if not rid:
-            raise RuntimeError("NCBI QBLAST did not return a valid Request ID (RID).")
 
-        if progress_cb is not None:
-            progress_cb(f"NCBI QBLAST RID={rid} queued (estimated wait {rtoe}s)...")
+        if existing_rid:
+            rid = existing_rid
+            if progress_cb is not None:
+                progress_cb(f"Fetching NCBI QBLAST results for RID={rid}...")
+        else:
+            if not spec.records:
+                raise ValueError("No sequence selected for NCBI Online BLAST.")
 
-        initial_wait = min(rtoe, poll_interval)
-        waited = 0.0
-        while waited < initial_wait:
-            if cancel_event is not None and cancel_event.is_set():
-                raise ToolCancelledError("NCBI Online BLAST cancelled.")
-            step = min(0.2, initial_wait - waited)
-            time.sleep(step)
-            waited += step
+            idx = max(0, min(len(spec.records) - 1, spec.target_record_index))
+            rec: SequenceRecord = spec.records[idx]
+            clean_seq = rec.ungapped_sequence_str
+            if not clean_seq:
+                raise ValueError("Selected query sequence is empty.")
+
+            query_fasta = f">{rec.name}\n{clean_seq}\n"
+            put_fields: dict[str, str] = {
+                "CMD": "Put",
+                "PROGRAM": program,
+                "DATABASE": database,
+                "QUERY": query_fasta,
+                "EXPECT": str(evalue),
+                "HITLIST_SIZE": str(hitlist_size),
+                "FORMAT_TYPE": "XML",
+            }
+            if prefs is not None:
+                if prefs.ncbi_email:
+                    put_fields["EMAIL"] = prefs.ncbi_email
+                if prefs.ncbi_api_key:
+                    put_fields["API_KEY"] = prefs.ncbi_api_key
+
+            if progress_cb is not None:
+                progress_cb(f"Submitting {rec.name} to NCBI QBLAST ({program} / {database})...")
+
+            put_body = urlencode(put_fields).encode("utf-8")
+            put_resp = requester(base_url, put_body, 30.0)
+            rid, rtoe = parse_qblast_rid_info(put_resp)
+            if not rid:
+                raise RuntimeError("NCBI QBLAST did not return a valid Request ID (RID).")
+
+            if progress_cb is not None:
+                progress_cb(f"NCBI QBLAST RID={rid} queued (estimated wait {rtoe}s)...")
+
+            initial_wait = min(rtoe, poll_interval)
+            waited = 0.0
+            while waited < initial_wait:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise ToolCancelledError("NCBI Online BLAST cancelled.")
+                step = min(0.2, initial_wait - waited)
+                time.sleep(step)
+                waited += step
 
         start_poll = time.monotonic()
         while True:

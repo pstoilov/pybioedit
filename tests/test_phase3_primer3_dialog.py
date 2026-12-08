@@ -1,4 +1,4 @@
-"""End-to-end tests for 5-tab Primer3OptionsDialog + Boulder-IO execution."""
+"""End-to-end tests for Primer3 five-tab configuration + Boulder-IO execution."""
 
 from __future__ import annotations
 
@@ -13,40 +13,6 @@ from pybioedit.tools import Primer3Config, Primer3Tool, ToolJobSpec, build_bould
 
 
 class TestPrimer3FiveTabDialogAndExecution(unittest.TestCase):
-    def test_five_tab_dialog_tabs_and_config_collection(self) -> None:
-        try:
-            import tkinter as tk
-            from pybioedit.ui.primer3_dialog import Primer3OptionsDialog
-        except Exception as exc:
-            self.skipTest(f"Tkinter unavailable: {exc}")
-
-        try:
-            root = tk.Tk()
-            root.withdraw()
-        except tk.TclError as exc:
-            self.skipTest(f"No display available: {exc}")
-
-        try:
-            rec = SequenceRecord.from_str(
-                "HBB_Region",
-                "ATGGTGCATCTGACTCCTGAGGAGAAGTCTGCCGTTACTGCCCTGTGGGGCAAGGTGAACGTGGATGAAGTTGGTGGTGAG" * 2,
-            )
-            dlg = Primer3OptionsDialog(root, records=[rec], default_row=0)
-            dlg.update_idletasks()
-            tab_titles = [dlg.notebook.tab(i, "text") for i in range(dlg.notebook.index("end"))]
-            self.assertEqual(
-                tab_titles,
-                ["Main", "General Settings", "Advanced Settings", "Internal Oligo", "Penalties"],
-            )
-            dlg.main_tab.left_overhang_var.set("GAATTC")
-            dlg.main_tab.right_overhang_var.set("GGATCC")
-            cfg = dlg._collect_config()
-            self.assertEqual(cfg.left_5prime_overhang, "GAATTC")
-            self.assertEqual(cfg.right_5prime_overhang, "GGATCC")
-            dlg.destroy()
-        finally:
-            root.destroy()
-
     def test_mock_primer3_core_exe_with_five_tab_config(self) -> None:
         rec = SequenceRecord.from_str(
             "HBB_Region",

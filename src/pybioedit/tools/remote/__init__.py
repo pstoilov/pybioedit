@@ -1,4 +1,4 @@
-"""Remote web API tool clients (NCBI QBLAST & UCSC Genome Browser)."""
+"""Remote web API tool clients (NCBI QBLAST, Entrez, UCSC, Addgene, Ensembl & UniProt)."""
 
 from .ncbi_blast import (
     NCBI_EFETCH_URL,
@@ -10,6 +10,10 @@ from .ncbi_blast import (
     parse_qblast_rid_info,
     parse_qblast_status,
 )
+from .addgene import ADDGENE_BASE_URL, AddgeneImportTool, extract_addgene_sequence_links
+from .ensembl import ENSEMBL_GRCH37_REST_BASE, ENSEMBL_REST_BASE, EnsemblImportTool, parse_ensembl_region
+from .ncbi_entrez import NcbiEntrezTool, normalize_entrez_ids
+from .uniprot import UNIPROT_REST_BASE, UniProtImportTool, normalize_uniprot_accessions, parse_uniprot_entry_json
 from .ssl_context import build_ssl_context, urlopen_with_ssl_fallback
 from .ucsc_api import (
     UCSC_API_BASE,
@@ -22,7 +26,20 @@ from .ucsc_api import (
 )
 
 __all__ = [
+    "ADDGENE_BASE_URL",
+    "AddgeneImportTool",
+    "extract_addgene_sequence_links",
+    "ENSEMBL_GRCH37_REST_BASE",
+    "ENSEMBL_REST_BASE",
+    "EnsemblImportTool",
+    "parse_ensembl_region",
     "NCBI_EFETCH_URL",
+    "UNIPROT_REST_BASE",
+    "UniProtImportTool",
+    "normalize_uniprot_accessions",
+    "parse_uniprot_entry_json",
+    "NcbiEntrezTool",
+    "normalize_entrez_ids",
     "NCBI_QBLAST_URL",
     "build_blast_hit_subject_annotation",
     "fetch_ncbi_subject_record",

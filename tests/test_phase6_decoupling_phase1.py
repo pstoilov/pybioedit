@@ -1,4 +1,4 @@
-"""Tests for Phase 1 decoupling: zero tkinter imports outside ui/, portable keybindings, and core exports."""
+"""Tests for Phase 1 decoupling: zero tkinter imports in pybioedit, portable keybindings, and core exports."""
 
 from __future__ import annotations
 
@@ -22,8 +22,6 @@ class TestDecouplingPhase1(unittest.TestCase):
         offenders: list[str] = []
         for py_file in sorted(pkg_root.rglob("*.py")):
             rel = py_file.relative_to(pkg_root).as_posix()
-            if rel.startswith("ui/"):
-                continue
             tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=rel)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -34,7 +32,7 @@ class TestDecouplingPhase1(unittest.TestCase):
                     mod = node.module or ""
                     if "tkinter" in mod:
                         offenders.append(f"{rel}:{mod}")
-        self.assertEqual(offenders, [], f"Found tkinter imports outside ui/: {offenders}")
+        self.assertEqual(offenders, [], f"Found tkinter imports in pybioedit: {offenders}")
 
     def test_portable_shortcut_roundtrip_for_all_default_keybindings(self) -> None:
         for action_id, tk_seq in DEFAULT_KEYBINDINGS.items():

@@ -8,13 +8,14 @@ import threading
 from typing import Any, Callable
 
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -29,7 +30,10 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..config.preferences import UserPreferences
@@ -49,6 +53,7 @@ from ..tools.remote.ncbi_blast import (
 from ..tools.remote.ucsc_api import (
     UcscTrackInfo,
     fetch_ucsc_genome_tracks,
+    filter_ucsc_records_by_annotations,
     parse_ucsc_region,
 )
 
@@ -529,7 +534,8 @@ class QtToolJobRunnerDialog(QDialog):
 
         self.setWindowTitle(f"PyBioEdit (Qt) — {plugin.display_name}")
         self._is_primer3 = plugin.tool_id == "primer3_core"
-        self.resize(1080, 720) if self._is_primer3 else self.resize(920, 480)
+        self._is_ucsc = plugin.tool_id == "ucsc_api"
+        self.resize(1080, 720) if self._is_primer3 else self.resize(980, 560 if self._is_ucsc else 480)
         self._primer3_stats = None
         self._primer_custom_names: dict[tuple[int, str], str] = {}
         self._current_stats_set_num: int | None = None
@@ -622,6 +628,48 @@ class QtToolJobRunnerDialog(QDialog):
             splitter.setSizes([340, 260])
             lay.addWidget(splitter, stretch=1)
             self.table.itemSelectionChanged.connect(self._update_primer3_stats_panel)
+        elif self._is_ucsc:
+            self.table.setVisible(False)
+            ucsc_ctrl = QHBoxLayout()
+            self.ucsc_select_all_btn = QPushButton("Select All Features", self)
+            self.ucsc_select_all_btn.clicked.connect(self.select_all_ucsc_features)
+            self.ucsc_deselect_all_btn = QPushButton("Deselect All", self)
+            self.ucsc_deselect_all_btn.clicked.connect(self.deselect_all_ucsc_features)
+            self.ucsc_reset_filters_btn = QPushButton("Reset Score Filters", self)
+            self.ucsc_reset_filters_btn.clicked.connect(self.reset_ucsc_score_filters)
+            self.ucsc_expand_all_btn = QPushButton("Expand All", self)
+            self.ucsc_collapse_all_btn = QPushButton("Collapse All", self)
+
+            color_lbl = QLabel("Colors:", self)
+            self.ucsc_color_mode_combo = QComboBox(self)
+            self.ucsc_color_mode_combo.addItems(["UCSC / Score-Shaded", "Uniform Track Color"])
+            self.ucsc_color_mode_combo.currentIndexChanged.connect(self._on_ucsc_color_mode_changed)
+
+            self.ucsc_sel_count_lbl = QLabel("", self)
+            ucsc_ctrl.addWidget(self.ucsc_select_all_btn)
+            ucsc_ctrl.addWidget(self.ucsc_deselect_all_btn)
+            ucsc_ctrl.addWidget(self.ucsc_reset_filters_btn)
+            ucsc_ctrl.addWidget(self.ucsc_expand_all_btn)
+            ucsc_ctrl.addWidget(self.ucsc_collapse_all_btn)
+            ucsc_ctrl.addWidget(color_lbl)
+            ucsc_ctrl.addWidget(self.ucsc_color_mode_combo)
+            ucsc_ctrl.addStretch(1)
+            ucsc_ctrl.addWidget(self.ucsc_sel_count_lbl)
+            lay.addLayout(ucsc_ctrl)
+
+            self.ucsc_tree = QTreeWidget(self)
+            self.ucsc_tree.setColumnCount(7)
+            self.ucsc_tree.setHeaderLabels(
+                ["Track / Feature", "Category", "Local Span", "Strand", "Segments", "Score", "Source"]
+            )
+            self.ucsc_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+            self.ucsc_tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            self.ucsc_tree.itemChanged.connect(self._on_ucsc_tree_item_changed)
+            self.ucsc_expand_all_btn.clicked.connect(self.ucsc_tree.expandAll)
+            self.ucsc_collapse_all_btn.clicked.connect(self.ucsc_tree.collapseAll)
+            self._updating_ucsc_checks = False
+            self._ucsc_score_filters: dict[str, tuple[QTreeWidgetItem, QDoubleSpinBox, QDoubleSpinBox, float, float]] = {}
+            lay.addWidget(self.ucsc_tree, stretch=1)
         else:
             lay.addWidget(self.table, stretch=1)
 
@@ -657,7 +705,9 @@ class QtToolJobRunnerDialog(QDialog):
         self.cancel_btn.setEnabled(False)
         self.status_lbl.setText(result.summary or f"{self.plugin.display_name} completed.")
 
-        if result.columns:
+        if self._is_ucsc:
+            self._populate_ucsc_tree(result)
+        elif result.columns:
             self.table.setColumnCount(len(result.columns))
             self.table.setHorizontalHeaderLabels(result.columns)
             self.table.setRowCount(len(result.tabular_rows))
@@ -691,7 +741,7 @@ class QtToolJobRunnerDialog(QDialog):
                     )
 
         total_anns = sum(len(v) for v in result.added_annotations.values())
-        if total_anns > 0 and self.on_apply_annotations is not None and not is_blast:
+        if total_anns > 0 and self.on_apply_annotations is not None and not is_blast and not self._is_ucsc:
             if self.plugin.tool_id == "primer3_core":
                 if self.table.rowCount() > 0:
                     self.table.selectRow(0)
@@ -724,12 +774,14 @@ class QtToolJobRunnerDialog(QDialog):
             if self.on_open_new_records is not None:
                 self._insert_action_button(
                     f"Open {len(result.new_records)} Sequence(s) in New Window",
-                    lambda: self.on_open_new_records(result.new_records, self.plugin.display_name),
+                    lambda: self.on_open_new_records(
+                        self._build_records_for_import(result), self.plugin.display_name
+                    ),
                 )
             if self.on_append_records is not None:
                 self._insert_action_button(
                     "Append to Current Alignment",
-                    lambda: self.on_append_records(result.new_records),
+                    lambda: self.on_append_records(self._build_records_for_import(result)),
                 )
 
     def _insert_action_button(self, text: str, slot: Callable[[], None]) -> QPushButton:
@@ -737,6 +789,303 @@ class QtToolJobRunnerDialog(QDialog):
         btn.clicked.connect(slot)
         self.action_bar.insertWidget(0, btn)
         return btn
+
+    @staticmethod
+    def _make_color_swatch_icon(hex_color: str) -> QIcon:
+        pm = QPixmap(12, 12)
+        pm.fill(QColor(hex_color))
+        return QIcon(pm)
+
+    def _is_uniform_color_mode(self) -> bool:
+        return (
+            self._is_ucsc
+            and hasattr(self, "ucsc_color_mode_combo")
+            and self.ucsc_color_mode_combo.currentIndex() == 1
+        )
+
+    def _populate_ucsc_tree(self, result: ToolJobResult) -> None:
+        self._updating_ucsc_checks = True
+        self._ucsc_score_filters.clear()
+        try:
+            self.ucsc_tree.clear()
+            track_groups = (result.metadata or {}).get("ucsc_tracks") or []
+            bold_font = QFont()
+            bold_font.setBold(True)
+            use_uniform = self._is_uniform_color_mode()
+
+            for group in track_groups:
+                track_name = str(group.get("track") or "Track")
+                track_ucsc_color = str(group.get("color") or ANNOTATION_COLOR_PALETTE[0])
+                track_uniform_color = str(group.get("uniform_color") or track_ucsc_color)
+                items = group.get("items") or []
+                score_min = group.get("score_min")
+                score_max = group.get("score_max")
+
+                parent_color = track_uniform_color if use_uniform else track_ucsc_color
+                parent_item = QTreeWidgetItem(
+                    self.ucsc_tree,
+                    [f"{track_name} ({len(items)} feature(s))", "", "", "", "", "", ""],
+                )
+                parent_item.setIcon(0, self._make_color_swatch_icon(parent_color))
+                parent_item.setFont(0, bold_font)
+                parent_item.setData(
+                    0,
+                    Qt.ItemDataRole.UserRole + 1,
+                    {"ucsc_color": track_ucsc_color, "uniform_color": track_uniform_color},
+                )
+                parent_item.setFlags(
+                    parent_item.flags()
+                    | Qt.ItemFlag.ItemIsUserCheckable
+                    | Qt.ItemFlag.ItemIsAutoTristate
+                )
+                parent_item.setCheckState(0, Qt.CheckState.Checked)
+
+                for item in items:
+                    item_ucsc_color = str(item.get("ucsc_color") or track_ucsc_color)
+                    item_uniform_color = str(item.get("uniform_color") or track_uniform_color)
+                    disp_color = item_uniform_color if use_uniform else item_ucsc_color
+                    child = QTreeWidgetItem(
+                        parent_item,
+                        [
+                            str(item.get("name") or ""),
+                            str(item.get("category") or ""),
+                            str(item.get("span") or ""),
+                            str(item.get("strand") or "."),
+                            str(item.get("segments") or ""),
+                            str(item.get("score") or ""),
+                            str(item.get("source") or ""),
+                        ],
+                    )
+                    child.setIcon(0, self._make_color_swatch_icon(disp_color))
+                    child.setData(0, Qt.ItemDataRole.UserRole, int(item["annotation_index"]))
+                    child.setData(
+                        0,
+                        Qt.ItemDataRole.UserRole + 1,
+                        {
+                            "score_value": item.get("score_value"),
+                            "ucsc_color": item_ucsc_color,
+                            "uniform_color": item_uniform_color,
+                        },
+                    )
+                    child.setFlags(child.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    child.setCheckState(0, Qt.CheckState.Checked)
+
+                if score_min is not None and score_max is not None:
+                    s_min = float(score_min)
+                    s_max = float(score_max)
+                    is_int_like = (
+                        s_min.is_integer()
+                        and s_max.is_integer()
+                        and all(
+                            (it.get("score_value") is None or float(it["score_value"]).is_integer())
+                            for it in items
+                        )
+                    )
+                    decimals = 0 if is_int_like else 2
+                    step = 10.0 if (is_int_like and (s_max - s_min) >= 100) else (1.0 if is_int_like else 0.5)
+
+                    filt_w = QWidget(self.ucsc_tree)
+                    filt_lay = QHBoxLayout(filt_w)
+                    filt_lay.setContentsMargins(2, 0, 2, 0)
+                    filt_lay.setSpacing(4)
+
+                    min_spin = QDoubleSpinBox(filt_w)
+                    min_spin.setDecimals(decimals)
+                    min_spin.setRange(s_min, s_max)
+                    min_spin.setSingleStep(step)
+                    min_spin.setPrefix("Min ")
+                    min_spin.setValue(s_min)
+
+                    max_spin = QDoubleSpinBox(filt_w)
+                    max_spin.setDecimals(decimals)
+                    max_spin.setRange(s_min, s_max)
+                    max_spin.setSingleStep(step)
+                    max_spin.setPrefix("Max ")
+                    max_spin.setValue(s_max)
+
+                    filt_lay.addWidget(min_spin)
+                    filt_lay.addWidget(max_spin)
+                    self.ucsc_tree.setItemWidget(parent_item, 5, filt_w)
+
+                    self._ucsc_score_filters[track_name] = (
+                        parent_item,
+                        min_spin,
+                        max_spin,
+                        s_min,
+                        s_max,
+                    )
+                    min_spin.valueChanged.connect(
+                        lambda _v, tn=track_name: self._apply_ucsc_track_score_filter(tn)
+                    )
+                    max_spin.valueChanged.connect(
+                        lambda _v, tn=track_name: self._apply_ucsc_track_score_filter(tn)
+                    )
+
+                parent_item.setExpanded(True)
+
+            for col_idx in range(self.ucsc_tree.columnCount()):
+                self.ucsc_tree.resizeColumnToContents(col_idx)
+            if self._ucsc_score_filters and self.ucsc_tree.columnWidth(5) < 200:
+                self.ucsc_tree.setColumnWidth(5, 200)
+        finally:
+            self._updating_ucsc_checks = False
+        self._update_ucsc_selection_summary()
+
+    def _apply_ucsc_track_score_filter(self, track_name: str) -> None:
+        if not self._is_ucsc or track_name not in self._ucsc_score_filters:
+            return
+        parent_item, min_spin, max_spin, _s_min, _s_max = self._ucsc_score_filters[track_name]
+        lo = min(min_spin.value(), max_spin.value())
+        hi = max(min_spin.value(), max_spin.value())
+        self._updating_ucsc_checks = True
+        try:
+            for c_idx in range(parent_item.childCount()):
+                child = parent_item.child(c_idx)
+                if child is None:
+                    continue
+                meta = child.data(0, Qt.ItemDataRole.UserRole + 1) or {}
+                s_val = meta.get("score_value")
+                if s_val is None:
+                    continue
+                in_range = lo <= float(s_val) <= hi
+                child.setCheckState(
+                    0, Qt.CheckState.Checked if in_range else Qt.CheckState.Unchecked
+                )
+        finally:
+            self._updating_ucsc_checks = False
+        self._update_ucsc_selection_summary()
+
+    def reset_ucsc_score_filters(self) -> None:
+        if not self._is_ucsc:
+            return
+        for track_name, (_parent, min_spin, max_spin, s_min, s_max) in self._ucsc_score_filters.items():
+            min_spin.blockSignals(True)
+            max_spin.blockSignals(True)
+            min_spin.setValue(s_min)
+            max_spin.setValue(s_max)
+            min_spin.blockSignals(False)
+            max_spin.blockSignals(False)
+            self._apply_ucsc_track_score_filter(track_name)
+
+    def _on_ucsc_color_mode_changed(self, _index: int = 0) -> None:
+        if not self._is_ucsc:
+            return
+        use_uniform = self._is_uniform_color_mode()
+        key = "uniform_color" if use_uniform else "ucsc_color"
+        self._updating_ucsc_checks = True
+        try:
+            for t_idx in range(self.ucsc_tree.topLevelItemCount()):
+                parent = self.ucsc_tree.topLevelItem(t_idx)
+                if parent is None:
+                    continue
+                p_meta = parent.data(0, Qt.ItemDataRole.UserRole + 1) or {}
+                if key in p_meta:
+                    parent.setIcon(0, self._make_color_swatch_icon(str(p_meta[key])))
+                for c_idx in range(parent.childCount()):
+                    child = parent.child(c_idx)
+                    if child is None:
+                        continue
+                    c_meta = child.data(0, Qt.ItemDataRole.UserRole + 1) or {}
+                    if key in c_meta:
+                        child.setIcon(0, self._make_color_swatch_icon(str(c_meta[key])))
+        finally:
+            self._updating_ucsc_checks = False
+
+    def _ucsc_color_overrides_for_mode(self) -> dict[int, str]:
+        if not self._is_ucsc:
+            return {}
+        key = "uniform_color" if self._is_uniform_color_mode() else "ucsc_color"
+        overrides: dict[int, str] = {}
+        for t_idx in range(self.ucsc_tree.topLevelItemCount()):
+            parent = self.ucsc_tree.topLevelItem(t_idx)
+            if parent is None:
+                continue
+            for c_idx in range(parent.childCount()):
+                child = parent.child(c_idx)
+                if child is None:
+                    continue
+                idx = child.data(0, Qt.ItemDataRole.UserRole)
+                c_meta = child.data(0, Qt.ItemDataRole.UserRole + 1) or {}
+                if idx is not None and key in c_meta:
+                    overrides[int(idx)] = str(c_meta[key])
+        return overrides
+
+    def _on_ucsc_tree_item_changed(self, _item: QTreeWidgetItem, _column: int) -> None:
+        if self._updating_ucsc_checks:
+            return
+        self._update_ucsc_selection_summary()
+
+    def _update_ucsc_selection_summary(self) -> None:
+        if not self._is_ucsc:
+            return
+        total = 0
+        checked = 0
+        tracks_count = self.ucsc_tree.topLevelItemCount()
+        for t_idx in range(tracks_count):
+            parent = self.ucsc_tree.topLevelItem(t_idx)
+            if parent is None:
+                continue
+            for c_idx in range(parent.childCount()):
+                child = parent.child(c_idx)
+                if child is None:
+                    continue
+                total += 1
+                if child.checkState(0) == Qt.CheckState.Checked:
+                    checked += 1
+        self.ucsc_sel_count_lbl.setText(
+            f"Selected: {checked} / {total} feature(s) across {tracks_count} track(s)"
+        )
+
+    def select_all_ucsc_features(self) -> None:
+        if not self._is_ucsc:
+            return
+        self._updating_ucsc_checks = True
+        try:
+            for t_idx in range(self.ucsc_tree.topLevelItemCount()):
+                parent = self.ucsc_tree.topLevelItem(t_idx)
+                if parent is not None:
+                    parent.setCheckState(0, Qt.CheckState.Checked)
+        finally:
+            self._updating_ucsc_checks = False
+        self._update_ucsc_selection_summary()
+
+    def deselect_all_ucsc_features(self) -> None:
+        if not self._is_ucsc:
+            return
+        self._updating_ucsc_checks = True
+        try:
+            for t_idx in range(self.ucsc_tree.topLevelItemCount()):
+                parent = self.ucsc_tree.topLevelItem(t_idx)
+                if parent is not None:
+                    parent.setCheckState(0, Qt.CheckState.Unchecked)
+        finally:
+            self._updating_ucsc_checks = False
+        self._update_ucsc_selection_summary()
+
+    def selected_ucsc_annotation_indices(self) -> set[int]:
+        if not self._is_ucsc:
+            return set()
+        selected: set[int] = set()
+        for t_idx in range(self.ucsc_tree.topLevelItemCount()):
+            parent = self.ucsc_tree.topLevelItem(t_idx)
+            if parent is None:
+                continue
+            for c_idx in range(parent.childCount()):
+                child = parent.child(c_idx)
+                if child is not None and child.checkState(0) == Qt.CheckState.Checked:
+                    idx = child.data(0, Qt.ItemDataRole.UserRole)
+                    if idx is not None:
+                        selected.add(int(idx))
+        return selected
+
+    def _build_records_for_import(self, result: ToolJobResult) -> list[SequenceRecord]:
+        if self._is_ucsc:
+            return filter_ucsc_records_by_annotations(
+                result.new_records,
+                self.selected_ucsc_annotation_indices(),
+                color_overrides=self._ucsc_color_overrides_for_mode(),
+            )
+        return [r.clone() for r in result.new_records]
 
     def _selected_hsps(self) -> list[BlastHspDetail]:
         rows = sorted({idx.row() for idx in self.table.selectedIndexes()})
