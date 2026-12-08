@@ -276,6 +276,9 @@ jobs:
         with:
           path: raw-artifacts
 
+      - name: Build browser extension packages (Chrome & Firefox)
+        run: python3 scripts/build_extension.py --out-dir dist
+
       - name: Assemble distribution binaries in dist/
         run: |
           mkdir -p dist
