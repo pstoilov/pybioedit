@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import re
 import threading
-from typing import Callable
 from urllib.parse import quote, urlencode
-from urllib.request import Request
 
 from ...config.preferences import UserPreferences
 from ...constants import ANNOTATION_COLOR_PALETTE
@@ -19,31 +16,12 @@ from ..base import (
     ToolJobResult,
     ToolJobSpec,
 )
-from .ssl_context import urlopen_with_ssl_fallback
+from .http_client import HttpJsonRequester, make_json_requester
 
 ENSEMBL_REST_BASE = "https://rest.ensembl.org"
 ENSEMBL_GRCH37_REST_BASE = "https://grch37.rest.ensembl.org"
 
-HttpJsonRequester = Callable[[str, float], object]
-
 _ENSEMBL_REGION_RE = re.compile(r"^\s*([^:\s]+)\s*:\s*([\d,]+)\s*(?:-|\.\.)\s*([\d,]+)\s*$")
-
-
-def _make_json_requester(verify_ssl: bool = True) -> HttpJsonRequester:
-    def _req(url: str, timeout: float) -> object:
-        req = Request(
-            url,
-            headers={
-                "Accept": "application/json",
-                "User-Agent": "PyBioEdit/1.0 (Ensembl REST Client)",
-            },
-        )
-        raw = urlopen_with_ssl_fallback(req, timeout=timeout, verify_ssl=verify_ssl).decode(
-            "utf-8", errors="replace"
-        )
-        return json.loads(raw)
-
-    return _req
 
 
 def parse_ensembl_region(region_str: str) -> tuple[str, int, int]:
@@ -259,7 +237,9 @@ class EnsemblImportTool(BaseToolPlugin):
             raise ToolCancelledError("Ensembl import cancelled.")
 
         verify_ssl = bool(spec.params.get("verify_ssl", prefs.verify_ssl if prefs is not None else True))
-        requester = self._custom_requester or _make_json_requester(verify_ssl=verify_ssl)
+        requester = self._custom_requester or make_json_requester(
+            verify_ssl=verify_ssl, user_agent="PyBioEdit/1.0 (Ensembl REST Client)"
+        )
 
         if ensembl_id:
             seq_type = _infer_ensembl_seq_type(ensembl_id, req_seq_type)

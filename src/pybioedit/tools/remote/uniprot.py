@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import threading
-from typing import Callable
 from urllib.parse import quote
-from urllib.request import Request
 
 from ...config.preferences import UserPreferences
 from ...constants import ANNOTATION_COLOR_PALETTE
@@ -18,11 +15,9 @@ from ..base import (
     ToolJobResult,
     ToolJobSpec,
 )
-from .ssl_context import urlopen_with_ssl_fallback
+from .http_client import HttpJsonRequester, make_json_requester, normalize_id_list
 
 UNIPROT_REST_BASE = "https://rest.uniprot.org/uniprotkb"
-
-HttpJsonRequester = Callable[[str, float], dict]
 
 _UNIPROT_FEATURE_COLORS: dict[str, str] = {
     "domain": "#1565c0",
@@ -41,39 +36,9 @@ _UNIPROT_FEATURE_COLORS: dict[str, str] = {
 }
 
 
-def _make_json_requester(verify_ssl: bool = True) -> HttpJsonRequester:
-    def _req(url: str, timeout: float) -> dict:
-        req = Request(
-            url,
-            headers={
-                "Accept": "application/json",
-                "User-Agent": "PyBioEdit/1.0 (UniProtKB Client)",
-            },
-        )
-        raw = urlopen_with_ssl_fallback(req, timeout=timeout, verify_ssl=verify_ssl).decode(
-            "utf-8", errors="replace"
-        )
-        return json.loads(raw)
-
-    return _req
-
-
 def normalize_uniprot_accessions(raw_ids: object) -> list[str]:
     """Normalize accession string or list into a deduplicated list."""
-    candidates: list[str] = []
-    if isinstance(raw_ids, str):
-        candidates = [p.strip() for p in raw_ids.replace(";", ",").split(",")]
-    elif isinstance(raw_ids, (list, tuple, set)):
-        for item in raw_ids:
-            if item is not None:
-                candidates.append(str(item).strip())
-    result: list[str] = []
-    seen: set[str] = set()
-    for cid in candidates:
-        if cid and cid not in seen:
-            seen.add(cid)
-            result.append(cid)
-    return result
+    return normalize_id_list(raw_ids)
 
 
 def parse_uniprot_entry_json(entry: dict) -> SequenceRecord:
@@ -186,7 +151,9 @@ class UniProtImportTool(BaseToolPlugin):
 
         base_url = str(spec.params.get("endpoint_url") or UNIPROT_REST_BASE).rstrip("/")
         verify_ssl = bool(spec.params.get("verify_ssl", prefs.verify_ssl if prefs is not None else True))
-        requester = self._custom_requester or _make_json_requester(verify_ssl=verify_ssl)
+        requester = self._custom_requester or make_json_requester(
+            verify_ssl=verify_ssl, user_agent="PyBioEdit/1.0 (UniProtKB Client)"
+        )
 
         records: list[SequenceRecord] = []
         rows: list[tuple] = []

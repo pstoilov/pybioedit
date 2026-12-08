@@ -111,6 +111,8 @@ class SequenceAnnotation:
     gc_percent: float | None = None
     binding_region: tuple[int, int] | None = None
     tail_5prime: str = ""
+    score: float | None = None
+    source_track: str = ""
 
     def __post_init__(self) -> None:
         if not self.name and self.label:

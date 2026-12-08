@@ -1,0 +1,119 @@
+# PyBioEdit User Manual
+
+A progressive guide to PyBioEdit—from basic sequence viewing to molecular biology workflows, bioinformatics tools, and browser integration.
+
+---
+
+## Part 1: Getting Started
+
+### Installation
+PyBioEdit can be installed either from prebuilt release binaries in `dist/` or from Python source.
+
+* **Prebuilt Binaries (`dist/`):** Extract the archive for Windows, macOS, or Linux and run the `PyBioEdit` executable. Because release binaries are currently **unsigned**, Windows SmartScreen and macOS Gatekeeper require explicit approval on first launch:
+  * **Windows:** Click **More info** -> **Run anyway** (or right-click the `.exe` -> **Properties** -> check **Unblock**).
+  * **macOS:** Right-click `PyBioEdit.app` -> **Open**, or allow it under **System Settings -> Privacy & Security -> Open Anyway** (or run `xattr -dr com.apple.quarantine /path/to/PyBioEdit.app`).
+  * **Linux:** Run `chmod +x ./PyBioEdit && ./PyBioEdit`.
+* **Source Install:** Requires Python 3.10+ and PySide6 (`pip install -e .`, then launch `pybioedit`).
+
+### Interface Overview
+* **Main Window:** Displays your active sequence alignment or single-sequence workspace, sequence list on the left, ruler and residue canvas on the right, and a status bar showing cursor coordinates, selection length, and browser connector status.
+* **Toolbar & Menus:** Provide quick access to File I/O, Edit operations, View/Translation toggles, Molecular Biology windows (Plasmid Map, Restriction Digest, Virtual Gel), and Local/Remote Bioinformatics Tools.
+
+### Supported File Formats
+| Format | Extensions | Read | Write | Notes |
+| :--- | :--- | :---: | :---: | :--- |
+| **FASTA** | `.fa`, `.fasta`, `.fna`, `.faa` | Yes | Yes | Single and multi-sequence alignments |
+| **GenBank** | `.gb`, `.gbk`, `.genbank` | Yes | Yes | Preserves features, colors, strands, qualifiers, circular topology |
+| **SnapGene** | `.dna` | Yes | — | Parses binary SnapGene sequence & feature chunks |
+| **EMBL** | `.embl` | Yes | Yes | Supported via I/O registry / Biopython |
+| **FASTQ** | `.fq`, `.fastq` | Yes | Yes | Preserves per-base quality scores |
+| **Clustal / Stockholm / NEXUS** | `.aln`, `.sto`, `.nex` | Yes | Yes | Alignment formats |
+| **Sanger Chromatograms** | `.ab1`, `.scf` | Yes | — | Opens in the Trace Viewer & Contig Assembler |
+
+---
+
+## Part 2: Editing & Viewing Sequences
+
+* **Selection Modes:**
+  * Click a sequence name to select the entire row.
+  * Hold `Ctrl`/`Cmd` or `Shift` while clicking sequence names to select multiple sequences (useful for multi-FASTA browser pulls or batch alignment).
+  * Click and drag across the sequence canvas to select a specific coordinate range (subselection).
+* **Editing & History:** Insert/delete residues or gaps, reverse-complement nucleotide sequences, and step through full **Undo / Redo** history (`Ctrl+Z` / `Ctrl+Y`).
+* **Translation & Consensus:**
+  * Toggle nucleotide sequences between DNA/RNA and translated protein view (`is_toggled_protein`), or open the **Six-Frame Translation** window to inspect ORFs.
+  * Display live **Consensus** and **Shannon Entropy** conservation tracks across alignments.
+
+---
+
+## Part 3: Annotations, Plasmids & Molecular Biology
+
+### Feature Annotations
+* Create, edit, and delete feature annotations with custom **name**, **label**, **category** (CDS, Exon, Promoter, Primer site, etc.), **strand** (`+`, `-`, or unstranded), **color**, **notes**, and **multi-segment spans** (e.g., spliced exons).
+* Annotations imported from GenBank, Addgene, UCSC, Ensembl, and UniProt automatically preserve their coordinates, categories, and colors.
+
+### Circular Topology & Plasmid Maps
+* Toggle any DNA record between **linear** and **circular** topology. Circular records support origin wrap-around features and restriction sites spanning the `end -> 1` junction.
+* Open the **Plasmid Map** window to visualize circular or linear feature maps and export publication-ready vector/raster graphics.
+
+### Restriction Digests, Virtual Gels & Southern Blots
+* Scan sequences against PyBioEdit's built-in restriction enzyme library with optional **Dam/Dcm methylation blocking**.
+* Run single or multi-enzyme **Virtual Digests**, compare digest patterns across constructs, and simulate **Agarose/PAGE Virtual Gels** with built-in or custom DNA ladders and **Southern Blot** probe hybridization overlays.
+
+---
+
+## Part 4: Bioinformatics Tools (Local & Remote)
+
+All tools run asynchronously in background worker threads with live progress updates and a **Cancel** button.
+
+* **Multiple Sequence Alignment:** Run **MAFFT**, **MUSCLE (v5)**, or **Clustal Omega** on selected sequences.
+* **Contig Assembly:** Assemble overlapping Sanger traces (`.ab1`) or sequence reads into consensus contigs with variant calling.
+* **Primer3 Design:** Design PCR primer pairs and internal probes (TaqMan/hybridization) with customizable naming, thermodynamic parameters, and a non-modal oligo/pair statistics panel.
+* **Local BLAST+ & Online NCBI QBLAST:** Run local `blastn`/`blastp`/`blastx`/`tblastn` or submit jobs to NCBI QBLAST. Inspect HSP alignments, annotate hits directly onto your query, and batch-retrieve GenBank subject sequences.
+* **pLannotate:** Automatically annotate engineered plasmids using local pLannotate if installed.
+
+---
+
+## Part 5: Browser Connector Workflows
+
+PyBioEdit runs a local loopback server on `http://127.0.0.1:27182` while open. When the **PyBioEdit Connector** extension is installed, supported sites display a teal toolbar badge (`BLST`, `UCSC`, `NCBI`, `ADDG`, `ENS`, `UNIP`).
+
+### Pulling Sequences from PyBioEdit into Web Forms
+1. Open a supported web form (NCBI BLAST, UCSC BLAT, Ensembl `/blast`, UniProt BLAST/Align).
+2. Click the extension icon. The popup shows a preview of your current PyBioEdit selection (including subselection coordinates or multi-FASTA count) and a **document dropdown** to pick any open sequence without leaving the browser.
+3. If your selected sequence's molecule type (`DNA` vs. `PROTEIN`) mismatches the target form, an inline warning appears before you inject.
+4. Click **Pull Sequence(s) from PyBioEdit**.
+
+### Importing from Supported Sites
+* **NCBI BLAST:** On any completed BLAST results page, click **Import BLAST Hits (`RID`)** to fetch the XML hits into PyBioEdit's BLAST viewer.
+* **NCBI Nucleotide & Protein (Entrez):** Import a single accession page (respecting `?from=&to=&strand=` sub-regions) or check multiple boxes on a search results page to batch-import full GenBank/GenPept records.
+* **UCSC Genome Browser:** On any `hgTracks` view, click **Import UCSC (...)** to fetch the genomic DNA and visible annotation tracks:
+  * **Tri-state Track & Feature Tree:** Expand tracks to check/uncheck individual features or whole tracks.
+  * **Inline Per-Track Score Filters:** Scored tracks display `Min` / `Max` spinboxes in the **Score** column to filter features by score range before import, plus a **Reset Score Filters** button.
+  * **Color Modes:** Switch live between **UCSC / Score-Shaded** (per-item `itemRgb` takes highest priority, followed by score-intensity shading and `trackDb` colors) and **Uniform Track Color**.
+  * **Continuous Track Protection:** Per-base continuous and multi-alignment tracks (`phastCons*`, `phyloP*`, `multiz*`, `.wig`, `.bigWig`, `bedGraph`) are automatically skipped and reported in the summary so large genomic windows stay fast.
+* **Addgene:** On any plasmid page, the extension uses your active browser session to locate and download the GenBank (`.gbk`), SnapGene (`.dna`), or FASTA sequence and send it to PyBioEdit.
+* **Ensembl:** Supports both the **new Ensembl web interface** (`/entity-viewer/`, `/genome-browser/`, `/sequence-viewer/`, `/blast`) and legacy URLs (`?g=`, `?t=`, `?p=`, `?r=`, including `grch37.ensembl.org`). Automatically maps exons and overlapping genes.
+* **UniProtKB:** Imports single protein entries (`/uniprotkb/{ACCESSION}`) or checked search results, mapping domains, active/binding sites, modified residues, and transmembrane regions into color-coded protein annotations.
+
+---
+
+## Part 6: Preferences, Shortcuts & Troubleshooting
+
+### Preferences
+Open **Edit -> Preferences** to configure:
+* **NCBI Settings:** Email address and optional NCBI API key (recommended for higher Entrez/BLAST rate limits).
+* **External Tool Paths:** Custom paths for `mafft`, `muscle`, `clustalo`, `blastn`/`blastp`, `primer3_core`, and `plannotate`.
+* **SSL Verification:** Enabled by default (`verify_ssl=True`); disable only on corporate networks with self-signed inspection proxies.
+* **Themes & Keybindings:** Switch light/dark themes and customize keyboard shortcuts.
+
+### Troubleshooting the Browser Connector
+* **Extension shows *"PyBioEdit not running"*:**
+  1. Confirm PyBioEdit is open and check the status bar for any port `27182` bind error.
+  2. Test the loopback server in a terminal:
+     ```bash
+     curl -i -H "X-PyBioEdit-Connector: 1" http://127.0.0.1:27182/api/v1/health
+     ```
+  3. On Linux/corporate desktops with an HTTP proxy, add `127.0.0.1,localhost` to your proxy bypass list.
+  4. Click **Retry** in the extension popup after launching PyBioEdit.
+* **Addgene says no sequence found:** Make sure you are logged into `addgene.org` in the same browser profile, then reload the Addgene tab and retry.
+* **Extension doesn't detect a newly updated site:** Open `chrome://extensions`, click **Reload** on **PyBioEdit Connector**, and refresh the target browser tab.

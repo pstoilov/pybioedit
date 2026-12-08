@@ -5,9 +5,7 @@ from __future__ import annotations
 import base64
 import re
 import threading
-from typing import Callable
 from urllib.parse import urljoin
-from urllib.request import Request
 
 from ...config.preferences import UserPreferences
 from ...io.alignment_io import parse_genbank, parse_sequences
@@ -20,24 +18,11 @@ from ..base import (
     ToolJobResult,
     ToolJobSpec,
 )
-from .ssl_context import urlopen_with_ssl_fallback
+from .http_client import HttpBytesRequester, make_bytes_requester
 
 ADDGENE_BASE_URL = "https://www.addgene.org"
 
-HttpBytesRequester = Callable[[str, float], bytes]
-
 _HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+)["']""", flags=re.I)
-
-
-def _make_bytes_requester(verify_ssl: bool = True) -> HttpBytesRequester:
-    def _req(url: str, timeout: float) -> bytes:
-        req = Request(
-            url,
-            headers={"User-Agent": "PyBioEdit/1.0 (Addgene Plasmid Client)"},
-        )
-        return urlopen_with_ssl_fallback(req, timeout=timeout, verify_ssl=verify_ssl)
-
-    return _req
 
 
 def extract_addgene_sequence_links(
@@ -112,7 +97,9 @@ class AddgeneImportTool(BaseToolPlugin):
             raise ToolCancelledError("Addgene import cancelled.")
 
         verify_ssl = bool(spec.params.get("verify_ssl", prefs.verify_ssl if prefs is not None else True))
-        requester = self._custom_requester or _make_bytes_requester(verify_ssl=verify_ssl)
+        requester = self._custom_requester or make_bytes_requester(
+            verify_ssl=verify_ssl, user_agent="PyBioEdit/1.0 (Addgene Plasmid Client)"
+        )
         fallback = plasmid_name or (f"Addgene_{plasmid_id}" if plasmid_id else "Addgene_Plasmid")
 
         records: list[SequenceRecord] = []

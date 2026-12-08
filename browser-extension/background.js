@@ -1,4 +1,5 @@
 const BASE_URL = "http://127.0.0.1:27182";
+const ALLOWED_FETCH_REMOTE_RE = /^https:\/\/(?:[a-z0-9-]+\.)?addgene\.org\//i;
 const COMMON_HEADERS = {
   "X-PyBioEdit-Connector": "1",
   "Content-Type": "application/json"
@@ -47,6 +48,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
         sendResponse({ ok: true, data });
       } else if (msg.type === "FETCH_REMOTE") {
+        if (typeof msg.url !== "string" || !ALLOWED_FETCH_REMOTE_RE.test(msg.url)) {
+          throw new Error("Blocked remote fetch URL (not in allowlist)");
+        }
         const resp = await fetch(msg.url, { credentials: "include" });
         if (!resp.ok) {
           throw new Error(`HTTP ${resp.status} fetching ${msg.url}`);

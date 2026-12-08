@@ -66,13 +66,10 @@ globalThis.PyBioEditTranslators = globalThis.PyBioEditTranslators || [];
       const box = findSequenceTextarea(doc, window.location.href);
       if (!box) return false;
       const val = selection.fasta || selection.active?.fasta || selection.sequence || "";
-      // React-friendly value setter so UniProt's SPA detects the input change
-      const proto = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value");
-      if (proto?.set) {
-        proto.set.call(box, val);
-      } else {
-        box.value = val;
+      if (globalThis.PyBioEditTranslatorUtils?.setTextareaValue) {
+        return globalThis.PyBioEditTranslatorUtils.setTextareaValue(box, val);
       }
+      box.value = val;
       box.dispatchEvent(new Event("input", { bubbles: true }));
       box.dispatchEvent(new Event("change", { bubbles: true }));
       return true;

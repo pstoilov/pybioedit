@@ -12,6 +12,13 @@ from .ncbi_blast import (
 )
 from .addgene import ADDGENE_BASE_URL, AddgeneImportTool, extract_addgene_sequence_links
 from .ensembl import ENSEMBL_GRCH37_REST_BASE, ENSEMBL_REST_BASE, EnsemblImportTool, parse_ensembl_region
+from .http_client import (
+    DEFAULT_USER_AGENT,
+    make_bytes_requester,
+    make_json_requester,
+    make_text_requester,
+    normalize_id_list,
+)
 from .ncbi_entrez import NcbiEntrezTool, normalize_entrez_ids
 from .uniprot import UNIPROT_REST_BASE, UniProtImportTool, normalize_uniprot_accessions, parse_uniprot_entry_json
 from .ssl_context import build_ssl_context, urlopen_with_ssl_fallback
@@ -29,7 +36,12 @@ __all__ = [
     "ADDGENE_BASE_URL",
     "AddgeneImportTool",
     "extract_addgene_sequence_links",
+    "DEFAULT_USER_AGENT",
     "ENSEMBL_GRCH37_REST_BASE",
+    "make_bytes_requester",
+    "make_json_requester",
+    "make_text_requester",
+    "normalize_id_list",
     "ENSEMBL_REST_BASE",
     "EnsemblImportTool",
     "parse_ensembl_region",

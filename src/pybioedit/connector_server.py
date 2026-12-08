@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, urlparse
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 27182
+MAX_IMPORT_BODY_BYTES = 25 * 1024 * 1024  # 25 MiB
+ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost"})
 ALLOWED_ORIGIN_PREFIXES = ("chrome-extension://", "moz-extension://")
 
 
@@ -25,12 +27,14 @@ class ConnectorServer:
         on_import_cb: Callable[[dict[str, Any], str], str],
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
+        max_body_bytes: int = MAX_IMPORT_BODY_BYTES,
     ) -> None:
         self.app_version = app_version
         self.get_selection_cb = get_selection_cb
         self.on_import_cb = on_import_cb
         self.host = host
         self.port = port
+        self.max_body_bytes = max(1, int(max_body_bytes))
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -45,7 +49,16 @@ class ConnectorServer:
                 # Silence default stderr logging; hook into PyBioEdit logger if needed.
                 return
 
+            def _is_valid_host(self) -> bool:
+                host_hdr = (self.headers.get("Host") or "").strip().lower()
+                if not host_hdr:
+                    return True
+                hostname = host_hdr.rsplit(":", 1)[0].strip("[]")
+                return hostname in ALLOWED_HOSTS
+
             def _is_authorized(self) -> bool:
+                if not self._is_valid_host():
+                    return False
                 origin = self.headers.get("Origin", "")
                 if origin and not origin.startswith(ALLOWED_ORIGIN_PREFIXES):
                     return False
@@ -121,6 +134,24 @@ class ConnectorServer:
 
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid Content-Length"})
+                    return
+
+                if length < 0:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid Content-Length"})
+                    return
+                if length > server_ref.max_body_bytes:
+                    self._send_json(
+                        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                        {
+                            "ok": False,
+                            "error": f"Payload exceeds {server_ref.max_body_bytes} byte limit",
+                        },
+                    )
+                    return
+
+                try:
                     payload = json.loads(self.rfile.read(length).decode("utf-8"))
                 except (ValueError, json.JSONDecodeError):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid JSON"})

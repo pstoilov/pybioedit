@@ -83,6 +83,58 @@ def _parse_genbank_location(loc_str: str) -> tuple[str | None, list[tuple[int, i
     return strand, segments
 
 
+def resolve_genbank_feature_metadata(
+    feat_key: str,
+    qualifiers: dict[str, list[str]],
+    color_idx: int = 0,
+) -> tuple[str, str, str, str, bool]:
+    """Resolve (name, label, category, color, used_palette) from GenBank feature qualifiers.
+
+    Shared by the built-in GenBank parser and Biopython conversion layer so
+    qualifier priority (region_name > gene > product > label > standard_name > locus_tag)
+    and color extraction stay consistent.
+    """
+    region_name = (qualifiers.get("region_name") or [None])[0]
+    name = (
+        region_name
+        or (qualifiers.get("gene") or [None])[0]
+        or (qualifiers.get("product") or [None])[0]
+        or (qualifiers.get("label") or [None])[0]
+        or (qualifiers.get("standard_name") or [None])[0]
+        or (qualifiers.get("locus_tag") or [None])[0]
+        or feat_key
+    )
+    label = (
+        (region_name[:12] if region_name else None)
+        or (qualifiers.get("label") or [None])[0]
+        or name[:12]
+    )
+
+    std_names = qualifiers.get("standard_name", [])
+    mapped_cat = _GB_KEY_TO_CATEGORY.get(feat_key.lower())
+    if std_names and std_names[0] and (mapped_cat is None or mapped_cat == "Other"):
+        category = std_names[0]
+    elif mapped_cat is not None:
+        category = mapped_cat
+    else:
+        category = feat_key
+
+    raw_color = (
+        (qualifiers.get("color") or [None])[0]
+        or (qualifiers.get("ApEinfo_fwdcolor") or [None])[0]
+        or (qualifiers.get("ApEinfo_revcolor") or [None])[0]
+        or (qualifiers.get("ugene_color") or [None])[0]
+    )
+    if raw_color and re.match(r"^#[0-9A-Fa-f]{6}$", raw_color.strip()):
+        color = raw_color.strip().lower()
+        used_palette = False
+    else:
+        color = ANNOTATION_COLOR_PALETTE[color_idx % len(ANNOTATION_COLOR_PALETTE)]
+        used_palette = True
+
+    return name, label, category, color, used_palette
+
+
 def _parse_genbank_features(
     features_lines: list[str], seq_len: int
 ) -> list[SequenceAnnotation]:
@@ -166,41 +218,10 @@ def _parse_genbank_features(
             if not has_user_meta and segments == [(1, seq_len)]:
                 continue
 
-        region_name = (qualifiers.get("region_name") or [None])[0]
-        name = (
-            region_name
-            or (qualifiers.get("gene") or [None])[0]
-            or (qualifiers.get("product") or [None])[0]
-            or (qualifiers.get("label") or [None])[0]
-            or (qualifiers.get("standard_name") or [None])[0]
-            or (qualifiers.get("locus_tag") or [None])[0]
-            or feat_key
+        name, label, category, color, used_palette = resolve_genbank_feature_metadata(
+            feat_key, qualifiers, color_idx=color_idx
         )
-        label = (
-            (region_name[:12] if region_name else None)
-            or (qualifiers.get("label") or [None])[0]
-            or name[:12]
-        )
-
-        std_names = qualifiers.get("standard_name", [])
-        mapped_cat = _GB_KEY_TO_CATEGORY.get(feat_key.lower())
-        if std_names and std_names[0] and (mapped_cat is None or mapped_cat == "Other"):
-            category = std_names[0]
-        elif mapped_cat is not None:
-            category = mapped_cat
-        else:
-            category = feat_key
-
-        raw_color = (
-            (qualifiers.get("color") or [None])[0]
-            or (qualifiers.get("ApEinfo_fwdcolor") or [None])[0]
-            or (qualifiers.get("ApEinfo_revcolor") or [None])[0]
-            or (qualifiers.get("ugene_color") or [None])[0]
-        )
-        if raw_color and re.match(r"^#[0-9A-Fa-f]{6}$", raw_color.strip()):
-            color = raw_color.strip().lower()
-        else:
-            color = ANNOTATION_COLOR_PALETTE[color_idx % len(ANNOTATION_COLOR_PALETTE)]
+        if used_palette:
             color_idx += 1
 
         raw_notes = list(qualifiers.get("note", []))

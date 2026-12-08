@@ -41,6 +41,7 @@
         "https://uniprot.org/*"
       ],
       "js": [
+        "translators/common.js",
         "translators/ncbi_blast.js",
         "translators/ucsc.js",
         "translators/ncbi_entrez.js",

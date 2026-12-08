@@ -464,6 +464,8 @@ def parse_ucsc_track_items_detailed(
             strand=entry["strand"],
             segments=segments,
             notes=entry["notes"],
+            score=score_val,
+            source_track=track_name,
         )
         results.append(
             {
