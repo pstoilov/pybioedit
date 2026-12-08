@@ -19,13 +19,14 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QTabWidget,
-    QTableWidget,
-    QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from ..config.keybindings import (
+    ACTION_GROUPS,
     ACTION_LABELS,
     DEFAULT_KEYBINDINGS,
     detect_shortcut_conflicts,
@@ -129,7 +130,7 @@ class QtPreferencesDialog(QDialog):
         form.addRow("Default Cell Height (px):", self.cell_h_sb)
 
         self.shade_cb = QComboBox(tab)
-        self.shade_cb.addItems(["Color", "Identity", "Dots"])
+        self.shade_cb.addItems(["Color", "Identity", "Conservation", "Dots"])
         self.shade_cb.setCurrentText(self._working.default_shade_mode)
         form.addRow("Default Shading Mode:", self.shade_cb)
 
@@ -192,22 +193,90 @@ class QtPreferencesDialog(QDialog):
     def _build_shortcuts_tab(self) -> None:
         tab = QWidget(self.tabs)
         layout = QVBoxLayout(tab)
-        self._kb_table = QTableWidget(len(ACTION_LABELS), 2, tab)
-        self._kb_table.setHorizontalHeaderLabels(["Action", "Shortcut (e.g. Ctrl+S)"])
-        self._kb_table.horizontalHeader().setStretchLastSection(True)
-        self._kb_action_ids = list(ACTION_LABELS.keys())
 
-        for row_idx, act_id in enumerate(self._kb_action_ids):
-            lbl_item = QTableWidgetItem(ACTION_LABELS[act_id])
-            lbl_item.setFlags(lbl_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            tk_seq = self._working.keybindings.get(act_id, DEFAULT_KEYBINDINGS[act_id])
-            seq_item = QTableWidgetItem(tk_shortcut_to_portable(tk_seq))
-            self._kb_table.setItem(row_idx, 0, lbl_item)
-            self._kb_table.setItem(row_idx, 1, seq_item)
+        ctrl_row = QHBoxLayout()
+        self._kb_filter_edit = QLineEdit(tab)
+        self._kb_filter_edit.setPlaceholderText("Filter actions or shortcuts...")
+        self._kb_filter_edit.setClearButtonEnabled(True)
+        self._kb_filter_edit.textChanged.connect(self._filter_shortcut_tree)
+        ctrl_row.addWidget(self._kb_filter_edit, stretch=1)
 
-        self._kb_table.resizeColumnToContents(0)
-        layout.addWidget(self._kb_table)
+        btn_expand = QPushButton("Expand All", tab)
+        btn_expand.clicked.connect(lambda: self._kb_tree.expandAll())
+        ctrl_row.addWidget(btn_expand)
+
+        btn_collapse = QPushButton("Collapse All", tab)
+        btn_collapse.clicked.connect(lambda: self._kb_tree.collapseAll())
+        ctrl_row.addWidget(btn_collapse)
+
+        btn_clear = QPushButton("Clear Selected", tab)
+        btn_clear.clicked.connect(self._clear_selected_shortcut)
+        ctrl_row.addWidget(btn_clear)
+        layout.addLayout(ctrl_row)
+
+        self._kb_tree = QTreeWidget(tab)
+        self._kb_tree.setColumnCount(2)
+        self._kb_tree.setHeaderLabels(["Action", "Shortcut (e.g. Ctrl+S; blank = none)"])
+        self._kb_tree.setAlternatingRowColors(True)
+        self._kb_tree.setRootIsDecorated(True)
+        self._kb_tree.header().setStretchLastSection(True)
+
+        self._kb_items: dict[str, QTreeWidgetItem] = {}
+        self._kb_action_ids: list[str] = []
+
+        for group_name, action_ids in ACTION_GROUPS:
+            group_item = QTreeWidgetItem(self._kb_tree, [group_name, ""])
+            group_item.setFlags(group_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            f = group_item.font(0)
+            f.setBold(True)
+            group_item.setFont(0, f)
+
+            for act_id in action_ids:
+                if act_id not in ACTION_LABELS:
+                    continue
+                self._kb_action_ids.append(act_id)
+                tk_seq = self._working.keybindings.get(act_id, DEFAULT_KEYBINDINGS.get(act_id, ""))
+                portable = tk_shortcut_to_portable(tk_seq) if tk_seq else ""
+                child = QTreeWidgetItem(group_item, [ACTION_LABELS[act_id], portable])
+                child.setData(0, Qt.ItemDataRole.UserRole, act_id)
+                child.setFlags(child.flags() | Qt.ItemFlag.ItemIsEditable)
+                self._kb_items[act_id] = child
+
+            # Keep File & Edit expanded by default so the list stays compact
+            group_item.setExpanded(group_name in ("File", "Edit"))
+
+        self._kb_tree.itemDoubleClicked.connect(self._on_kb_item_double_clicked)
+        self._kb_tree.resizeColumnToContents(0)
+        layout.addWidget(self._kb_tree, stretch=1)
         self.tabs.addTab(tab, "Keyboard Shortcuts")
+
+    def _on_kb_item_double_clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+        if item.data(0, Qt.ItemDataRole.UserRole):
+            self._kb_tree.editItem(item, 1)
+
+    def _clear_selected_shortcut(self) -> None:
+        item = self._kb_tree.currentItem()
+        if item is not None and item.data(0, Qt.ItemDataRole.UserRole):
+            item.setText(1, "")
+
+    def _filter_shortcut_tree(self, query: str) -> None:
+        needle = query.strip().lower()
+        for i in range(self._kb_tree.topLevelItemCount()):
+            group_item = self._kb_tree.topLevelItem(i)
+            any_visible = False
+            for j in range(group_item.childCount()):
+                child = group_item.child(j)
+                text_match = (
+                    not needle
+                    or needle in child.text(0).lower()
+                    or needle in child.text(1).lower()
+                )
+                child.setHidden(not text_match)
+                if text_match:
+                    any_visible = True
+            group_item.setHidden(not any_visible)
+            if needle and any_visible:
+                group_item.setExpanded(True)
 
     def _on_reset_all(self) -> None:
         self._working = UserPreferences()
@@ -227,18 +296,18 @@ class QtPreferencesDialog(QDialog):
         self.ncbi_email_edit.setText("")
         self.ncbi_key_edit.setText("")
         self.verify_ssl_chk.setChecked(True)
-        for row_idx, act_id in enumerate(self._kb_action_ids):
-            item = self._kb_table.item(row_idx, 1)
+        for act_id in self._kb_action_ids:
+            item = self._kb_items.get(act_id)
             if item is not None:
-                item.setText(tk_shortcut_to_portable(DEFAULT_KEYBINDINGS[act_id]))
+                default_tk = DEFAULT_KEYBINDINGS.get(act_id, "")
+                item.setText(1, tk_shortcut_to_portable(default_tk) if default_tk else "")
 
     def _on_save(self) -> None:
         new_bindings: dict[str, str] = {}
-        for row_idx, act_id in enumerate(self._kb_action_ids):
-            item = self._kb_table.item(row_idx, 1)
-            raw = item.text().strip() if item is not None else ""
-            tk_seq = portable_to_tk_shortcut(raw) if raw else DEFAULT_KEYBINDINGS[act_id]
-            new_bindings[act_id] = tk_seq
+        for act_id in self._kb_action_ids:
+            item = self._kb_items.get(act_id)
+            raw = item.text(1).strip() if item is not None else ""
+            new_bindings[act_id] = portable_to_tk_shortcut(raw) if raw else ""
 
         conflicts = detect_shortcut_conflicts(new_bindings)
         if conflicts:

@@ -178,6 +178,7 @@ class QtMainWindow(QMainWindow):
         self.canvas.edit_mode_changed.connect(self._sync_edit_mode_combo)
 
         self._actions: dict[str, QAction] = {}
+        self._shortcut_actions: dict[str, QAction] = {}
         self._last_find_query: str = ""
         self._find_dialog = None
         self._build_actions()
@@ -203,14 +204,32 @@ class QtMainWindow(QMainWindow):
         act.triggered.connect(slot)
         if shortcut_id:
             act.setShortcut(self._shortcut(shortcut_id))
+            self._shortcut_actions[shortcut_id] = act
         self._actions[key] = act
         return act
+
+    def _add_menu_action(
+        self,
+        menu: QMenu,
+        label: str,
+        slot,
+        shortcut_id: str | None = None,
+    ) -> QAction:
+        act = menu.addAction(label, slot)
+        if shortcut_id:
+            act.setShortcut(self._shortcut(shortcut_id))
+            self._shortcut_actions[shortcut_id] = act
+        return act
+
+    def _refresh_shortcuts(self) -> None:
+        for act_id, act in self._shortcut_actions.items():
+            act.setShortcut(self._shortcut(act_id))
 
     def _build_actions(self) -> None:
         self._make_action("file.new", "New Empty Alignment (New Window)", self.new_alignment_window, "file.new_alignment")
         self._make_action("file.open", "Open Alignment / Sequence...", self.open_file, "file.open")
         self._make_action("file.save", "Save", self.save_file, "file.save")
-        self._make_action("file.export", "Export Publication SVG...", self.export_alignment_svg)
+        self._make_action("file.export", "Export Publication SVG...", self.export_alignment_svg, "file.export_svg")
 
         self._make_action("edit.undo", "Undo", self.undo, "edit.undo")
         self._make_action("edit.redo", "Redo", self.redo, "edit.redo")
@@ -223,6 +242,7 @@ class QtMainWindow(QMainWindow):
         self._make_action("edit.find", "Find...", lambda _checked=False: self.open_find_dialog(), "edit.find")
         self._make_action("edit.delete", "Delete Selected Sequence(s)", self.delete_selected_sequences, "edit.delete_sequences")
         self._make_action("edit.lock", "Toggle Lock Selected", self.toggle_lock_selected, "edit.toggle_lock")
+        self._make_action("edit.degap", "Degap Selected Sequence(s)", self.degap_selected_sequences, "edit.degap_sequences")
         self._make_action("app.preferences", "Preferences...", self.open_preferences, "edit.preferences")
 
         self._make_action("seq.revcomp", "Reverse Complement (Selected)", lambda: self.transform_selected("revcomp"), "seq.revcomp_selected")
@@ -231,13 +251,13 @@ class QtMainWindow(QMainWindow):
 
         self._make_action("seq.edit", "Edit Selected Sequence...", self.open_sequence_editor, "seq.edit_sequence")
         self._make_action("seq.map", "Plasmid / Feature Map...", self.open_plasmid_map, "seq.plasmid_map")
-        self._make_action("seq.primers", "Design PCR Primers (Primer3)...", self.open_primer3_dialog)
-        self._make_action("tool.trace", "Open Sanger Trace (.ab1/.scf)...", self.open_trace_file)
-        self._make_action("tool.blast", "NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"))
-        self._make_action("tool.ucsc", "UCSC Genome Browser...", lambda: self.run_tool_dialog("ucsc_api", "UCSC Genome Browser"))
-        self._make_action("tool.contig", "Contig Assembly (OLC)...", self.open_contig_assembler)
-        self._make_action("view.zoom_in", "Zoom In", lambda: self.canvas.zoom(2))
-        self._make_action("view.zoom_out", "Zoom Out", lambda: self.canvas.zoom(-2))
+        self._make_action("seq.primers", "Design PCR Primers (Primer3)...", self.open_primer3_dialog, "tool.primer3")
+        self._make_action("tool.trace", "Open Sanger Trace (.ab1/.scf)...", self.open_trace_file, "tool.trace")
+        self._make_action("tool.blast", "NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"), "tool.ncbi_blast")
+        self._make_action("tool.ucsc", "UCSC Genome Browser...", lambda: self.run_tool_dialog("ucsc_api", "UCSC Genome Browser"), "tool.ucsc")
+        self._make_action("tool.contig", "Contig Assembly (OLC)...", self.open_contig_assembler, "tool.contig")
+        self._make_action("view.zoom_in", "Zoom In", lambda: self.canvas.zoom(2), "view.zoom_in")
+        self._make_action("view.zoom_out", "Zoom Out", lambda: self.canvas.zoom(-2), "view.zoom_out")
 
     def _build_menus(self) -> None:
         mb = self.menuBar()
@@ -245,16 +265,16 @@ class QtMainWindow(QMainWindow):
         file_m = mb.addMenu("&File")
         file_m.addAction(self._actions["file.new"])
         file_m.addAction(self._actions["file.open"])
-        file_m.addAction("Import Sequences into Current Window...", self.import_sequences)
+        self._add_menu_action(file_m, "Import Sequences into Current Window...", self.import_sequences, "file.import_sequences")
         file_m.addSeparator()
         file_m.addAction(self._actions["tool.trace"])
         file_m.addSeparator()
         file_m.addAction(self._actions["file.save"])
-        file_m.addAction("Save As...", self.save_file_as)
+        self._add_menu_action(file_m, "Save As...", self.save_file_as, "file.save_as")
         file_m.addAction(self._actions["file.export"])
-        file_m.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
+        self._add_menu_action(file_m, "Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export, "file.export_graphic")
         file_m.addSeparator()
-        file_m.addAction("Close Window", self.close)
+        self._add_menu_action(file_m, "Close Window", self.close, "file.close_window")
 
         edit_m = mb.addMenu("&Edit")
         edit_m.addAction(self._actions["edit.undo"])
@@ -269,62 +289,61 @@ class QtMainWindow(QMainWindow):
         edit_m.addAction(self._actions["edit.paste"])
         edit_m.addSeparator()
         edit_m.addAction(self._actions["edit.find"])
-        edit_m.addAction("Select All Sequences", self.select_all_sequences)
-        act_sel_beg = edit_m.addAction("Select to Beginning", self.canvas.select_to_beginning)
-        act_sel_beg.setShortcut(QKeySequence("Ctrl+Home"))
-        act_sel_end = edit_m.addAction("Select to End", self.canvas.select_to_end)
-        act_sel_end.setShortcut(QKeySequence("Ctrl+End"))
+        self._add_menu_action(edit_m, "Select All Sequences", self.select_all_sequences, "edit.select_all")
+        self._add_menu_action(edit_m, "Select to Beginning", self.canvas.select_to_beginning, "edit.select_to_beginning")
+        self._add_menu_action(edit_m, "Select to End", self.canvas.select_to_end, "edit.select_to_end")
         edit_m.addSeparator()
-        edit_m.addAction("Insert Gap at Cursor", self.insert_gap_at_cursor)
-        edit_m.addAction("Strip All-Gap Columns", self.strip_all_gap_columns)
-        edit_m.addAction("Pad All Sequences to Equal Length", self.pad_all_sequences)
+        self._add_menu_action(edit_m, "Insert Gap at Cursor", self.insert_gap_at_cursor, "edit.insert_gap")
+        edit_m.addAction(self._actions["edit.degap"])
+        self._add_menu_action(edit_m, "Strip All-Gap Columns", self.strip_all_gap_columns, "edit.strip_all_gap_columns")
+        self._add_menu_action(edit_m, "Pad All Sequences to Equal Length", self.pad_all_sequences, "edit.pad_all_sequences")
         edit_m.addSeparator()
         edit_m.addAction(self._actions["edit.lock"])
-        edit_m.addAction("Rename Selected Sequence...", self.rename_selected_sequence)
+        self._add_menu_action(edit_m, "Rename Selected Sequence...", self.rename_selected_sequence, "edit.rename_sequence")
         edit_m.addAction(self._actions["edit.delete"])
         edit_m.addSeparator()
         edit_m.addAction(self._actions["app.preferences"])
 
         seq_m = mb.addMenu("&Sequence")
-        seq_m.addAction("New Sequence...", self.new_sequence)
+        self._add_menu_action(seq_m, "New Sequence...", self.new_sequence, "seq.new_sequence")
         seq_m.addAction(self._actions["seq.edit"])
         seq_m.addAction(self._actions["seq.map"])
         seq_m.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
-        seq_m.addAction("Toggle Linear / Circular Topology", self.toggle_selected_topology)
-        seq_m.addAction("Sorted Six Frame Translation...", self.open_six_frame_translation)
-        seq_m.addAction("Set Selected as Reference Row", self.set_selected_as_reference)
-        seq_m.addAction("Set Consensus as Reference Row", self.set_consensus_as_reference)
+        self._add_menu_action(seq_m, "Toggle Linear / Circular Topology", self.toggle_selected_topology, "seq.toggle_topology")
+        self._add_menu_action(seq_m, "Sorted Six Frame Translation...", self.open_six_frame_translation, "seq.six_frame")
+        self._add_menu_action(seq_m, "Set Selected as Reference Row", self.set_selected_as_reference, "seq.set_reference_row")
+        self._add_menu_action(seq_m, "Set Consensus as Reference Row", self.set_consensus_as_reference, "seq.set_consensus_reference")
         seq_m.addSeparator()
         seq_m.addAction(self._actions["seq.revcomp"])
-        seq_m.addAction("Reverse Complement (All)", self.reverse_complement_all)
-        seq_m.addAction("Complement (Selected)", lambda: self.transform_selected("complement"))
+        self._add_menu_action(seq_m, "Reverse Complement (All)", self.reverse_complement_all, "seq.revcomp_all")
+        self._add_menu_action(seq_m, "Complement (Selected)", lambda: self.transform_selected("complement"), "seq.complement_selected")
         seq_m.addAction(self._actions["seq.reverse"])
-        seq_m.addAction("DNA -> RNA (T to U)", lambda: self.dna_rna_convert(to_rna=True))
-        seq_m.addAction("RNA -> DNA (U to T)", lambda: self.dna_rna_convert(to_rna=False))
+        self._add_menu_action(seq_m, "DNA -> RNA (T to U)", lambda: self.dna_rna_convert(to_rna=True), "seq.dna_to_rna")
+        self._add_menu_action(seq_m, "RNA -> DNA (U to T)", lambda: self.dna_rna_convert(to_rna=False), "seq.rna_to_dna")
         seq_m.addSeparator()
         seq_m.addAction(self._actions["seq.toggle_trans"])
-        seq_m.addAction("Translate Alignment (Frame 1)", lambda: self.translate_alignment(0))
-        seq_m.addAction("Translate Alignment (Frame 2)", lambda: self.translate_alignment(1))
-        seq_m.addAction("Translate Alignment (Frame 3)", lambda: self.translate_alignment(2))
+        self._add_menu_action(seq_m, "Translate Alignment (Frame 1)", lambda: self.translate_alignment(0), "seq.translate_frame1")
+        self._add_menu_action(seq_m, "Translate Alignment (Frame 2)", lambda: self.translate_alignment(1), "seq.translate_frame2")
+        self._add_menu_action(seq_m, "Translate Alignment (Frame 3)", lambda: self.translate_alignment(2), "seq.translate_frame3")
         seq_m.addSeparator()
-        seq_m.addAction("Sort by Sequence Name", self.sort_by_name)
-        seq_m.addAction("Sort by Residue at Cursor Column", self.sort_by_cursor_col)
+        self._add_menu_action(seq_m, "Sort by Sequence Name", self.sort_by_name, "seq.sort_by_name")
+        self._add_menu_action(seq_m, "Sort by Residue at Cursor Column", self.sort_by_cursor_col, "seq.sort_by_cursor_col")
 
         tools_m = mb.addMenu("&Tools")
-        tools_m.addAction("Align with MUSCLE v5...", self.open_muscle_dialog)
-        tools_m.addAction("Align with MAFFT (User-Installed)...", lambda: self.run_local_aligner("mafft"))
+        self._add_menu_action(tools_m, "Align with MUSCLE v5...", self.open_muscle_dialog, "tool.muscle")
+        self._add_menu_action(tools_m, "Align with MAFFT (User-Installed)...", lambda: self.run_local_aligner("mafft"), "tool.mafft")
         tools_m.addSeparator()
-        tools_m.addAction("Positional Entropy (Hx) Plot...", self.open_entropy_plot)
+        self._add_menu_action(tools_m, "Positional Entropy (Hx) Plot...", self.open_entropy_plot, "tool.entropy_plot")
         tools_m.addSeparator()
-        tools_m.addAction("Local BLAST+ Search (User-Installed)...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"))
+        self._add_menu_action(tools_m, "Local BLAST+ Search (User-Installed)...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"), "tool.local_blast")
         tools_m.addAction(self._actions["seq.primers"])
         tools_m.addAction(self._actions["tool.blast"])
         tools_m.addAction(self._actions["tool.ucsc"])
         tools_m.addSeparator()
         tools_m.addAction(self._actions["tool.contig"])
         tools_m.addSeparator()
-        tools_m.addAction("Restriction Digest & Gel Simulation...", self.open_restriction_digest)
-        tools_m.addAction("Compare Sequences by Restriction Digest...", self.open_digest_comparison)
+        self._add_menu_action(tools_m, "Restriction Digest & Gel Simulation...", self.open_restriction_digest, "tool.restriction_digest")
+        self._add_menu_action(tools_m, "Compare Sequences by Restriction Digest...", self.open_digest_comparison, "tool.digest_comparison")
 
         view_m = mb.addMenu("&View")
         view_m.addAction(self._actions["view.zoom_in"])
@@ -382,7 +401,7 @@ class QtMainWindow(QMainWindow):
         tb.addWidget(self.type_combo)
 
         self.shade_combo = QComboBox(tb)
-        self.shade_combo.addItems(["Color", "Identity", "Dots"])
+        self.shade_combo.addItems(["Color", "Identity", "Conservation", "Dots"])
         self.shade_combo.setCurrentText(self.preferences.default_shade_mode)
         self.shade_combo.currentTextChanged.connect(self._on_shade_changed)
         tb.addWidget(self.shade_combo)
@@ -461,6 +480,7 @@ class QtMainWindow(QMainWindow):
         menu.addAction("Copy Sequence(s)", self.copy_selected)
         menu.addAction("Paste Sequence(s)", self.paste_clipboard)
         menu.addAction("Rename Sequence...", self.rename_selected_sequence)
+        menu.addAction("Degap Selected Sequence(s)", self.degap_selected_sequences)
         menu.addAction("Toggle Lock", self.toggle_lock_selected)
         menu.addAction("Delete Sequence(s)", self.delete_selected_sequences)
         menu.addSeparator()
@@ -499,12 +519,12 @@ class QtMainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Open Error", str(exc))
             return
-        self.controller = AlignmentController(records=recs)
-        self.canvas.controller = self.controller
-        self.current_file = path
-        self._update_title()
-        self._refresh_canvas()
-        self.statusBar().showMessage(f"Loaded {len(recs)} sequence(s) from {os.path.basename(path)}")
+        win = QtMainWindow(records=recs, current_file=path, preferences=self.preferences)
+        win.show()
+        self._child_windows.append(win)
+        self.statusBar().showMessage(
+            f"Opened {len(recs)} sequence(s) from {os.path.basename(path)} in new window"
+        )
 
     def import_sequences(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -816,6 +836,16 @@ class QtMainWindow(QMainWindow):
     def insert_gap_at_cursor(self) -> None:
         if self.controller.insert_char("-", overwrite=False):
             self._refresh_canvas()
+
+    def degap_selected_sequences(self) -> None:
+        mod_seqs, removed_gaps = self.controller.degap_selected_sequences()
+        if removed_gaps > 0:
+            self._refresh_canvas()
+            self.statusBar().showMessage(
+                f"Removed {removed_gaps} gap(s) from {mod_seqs} sequence(s)"
+            )
+        else:
+            self.statusBar().showMessage("No gaps removed (selected sequences have no gaps or are locked)")
 
     def strip_all_gap_columns(self) -> None:
         recs = self.controller.records
@@ -1203,6 +1233,7 @@ class QtMainWindow(QMainWindow):
             self.preferences = prefs
             apply_qt_theme_palette(QApplication.instance(), prefs.ui_theme)
             self.refresh_icons()
+            self._refresh_shortcuts()
             self.canvas.set_preferences(prefs)
             self.shade_combo.setCurrentText(prefs.default_shade_mode)
             self.thresh_spin.setValue(prefs.consensus_threshold)

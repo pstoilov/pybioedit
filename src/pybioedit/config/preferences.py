@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 
-from .keybindings import DEFAULT_KEYBINDINGS, validate_tk_shortcut
+from .keybindings import ACTION_LABELS, DEFAULT_KEYBINDINGS, validate_tk_shortcut
 from .themes import (
     AA_COLOR_SCHEMES,
     DEFAULT_FEATURE_COLORS,
@@ -152,7 +152,7 @@ class UserPreferences:
             prefs.default_cell_w = max(8, min(28, data["default_cell_w"]))
         if isinstance(data.get("default_cell_h"), int):
             prefs.default_cell_h = max(14, min(36, data["default_cell_h"]))
-        if data.get("default_shade_mode") in ("Color", "Identity", "Dots"):
+        if data.get("default_shade_mode") in ("Color", "Identity", "Conservation", "Dots"):
             prefs.default_shade_mode = data["default_shade_mode"]
         if isinstance(data.get("consensus_threshold"), (int, float)):
             prefs.consensus_threshold = max(0.1, min(1.0, float(data["consensus_threshold"])))
@@ -191,8 +191,12 @@ class UserPreferences:
 
         if isinstance(data.get("keybindings"), dict):
             for act, seq in data["keybindings"].items():
-                if act in DEFAULT_KEYBINDINGS and isinstance(seq, str) and validate_tk_shortcut(seq):
-                    prefs.keybindings[act] = seq.strip()
+                if act in ACTION_LABELS and isinstance(seq, str):
+                    stripped = seq.strip()
+                    if stripped == "":
+                        prefs.keybindings[act] = ""
+                    elif validate_tk_shortcut(stripped):
+                        prefs.keybindings[act] = stripped
 
         return prefs
 

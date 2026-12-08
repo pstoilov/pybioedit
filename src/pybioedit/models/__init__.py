@@ -5,7 +5,9 @@ from .analysis import (
     OrfResult,
     compute_annotated_translations,
     compute_consensus,
+    compute_conservation_scores,
     compute_shannon_entropy,
+    identity_gradient_bin,
     find_six_frame_orfs,
 )
 from .chromatogram import ChromatogramData
@@ -148,7 +150,9 @@ __all__ = [
     "build_circular_map_layout",
     "build_linear_map_layout",
     "compute_consensus",
+    "compute_conservation_scores",
     "compute_shannon_entropy",
+    "identity_gradient_bin",
     "filter_restriction_sites",
     "find_six_frame_orfs",
 ]

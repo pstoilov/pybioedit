@@ -16,7 +16,11 @@ from PySide6.QtWidgets import QAbstractScrollArea, QScrollBar, QStyle, QToolTip
 
 from ..config.preferences import UserPreferences
 from ..controllers import AlignmentController
-from ..models.analysis import compute_consensus
+from ..models.analysis import (
+    compute_consensus,
+    compute_conservation_scores,
+    identity_gradient_bin,
+)
 
 
 class QtAlignmentCanvas(QAbstractScrollArea):
@@ -255,12 +259,46 @@ class QtAlignmentCanvas(QAbstractScrollArea):
             aa_cache = {k.upper(): (QColor(bg), QPen(QColor(fg))) for k, (bg, fg) in aa_palette.items()}
             base_cache = nuc_cache if self.seq_type == "DNA" else aa_cache
             sel_bg = QColor(ui_theme["block_sel_bg"])
-            id_match_bg = QColor("#455a64" if is_dark else "#37474f")
-            id_match_pen = QPen(QColor("#ffffff"))
+            if is_dark:
+                id_bins = [
+                    (QColor("#2c3840"), QPen(QColor("#cfd8dc"))),
+                    (QColor("#374f5c"), QPen(QColor("#eceff1"))),
+                    (QColor("#45697a"), QPen(QColor("#ffffff"))),
+                    (QColor("#5c8aa0"), QPen(QColor("#ffffff"))),
+                ]
+            else:
+                id_bins = [
+                    (QColor("#cfd8dc"), QPen(QColor("#212121"))),
+                    (QColor("#90a4ae"), QPen(QColor("#212121"))),
+                    (QColor("#546e7a"), QPen(QColor("#ffffff"))),
+                    (QColor("#263238"), QPen(QColor("#ffffff"))),
+                ]
             dots_pen = QPen(QColor(ui_theme["ruler_fg"]))
             cursor_pen = QPen(QColor(ui_theme["block_sel_outline"] if is_dark else "#1565c0"), 2)
             shade_mode = self.shade_mode
             thresh = self.consensus_threshold
+            cons_scores = (
+                compute_conservation_scores(records)
+                if shade_mode == "Conservation"
+                else None
+            )
+            ref_match_freqs: list[float] | None = None
+            if shade_mode == "Identity" and ref_rec is not None:
+                ref_match_freqs = []
+                for c_i in range(max_cols):
+                    r_ch = ref_rec.seq[c_i].upper() if c_i < len(ref_rec.seq) else ""
+                    if r_ch in ("", "-", ".", " "):
+                        ref_match_freqs.append(0.0)
+                        continue
+                    valid_n = 0
+                    match_n = 0
+                    for rec_i in records:
+                        ch_i = rec_i.seq[c_i].upper() if c_i < len(rec_i.seq) else ""
+                        if ch_i not in ("", "-", ".", " "):
+                            valid_n += 1
+                            if ch_i == r_ch:
+                                match_n += 1
+                    ref_match_freqs.append((match_n / valid_n) if valid_n else 0.0)
 
             # Sequence grid cells
             painter.setFont(seq_font)
@@ -305,7 +343,33 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                     disp_ch = ch
                     if shade_mode == "Identity":
                         if is_id_match:
-                            bg_col, fg_pen = id_match_bg, id_match_pen
+                            id_freq = (
+                                ref_match_freqs[c_idx]
+                                if (ref_match_freqs is not None and c_idx < len(ref_match_freqs))
+                                else (freqs[c_idx] if c_idx < len(freqs) else 0.0)
+                            )
+                            bin_idx = identity_gradient_bin(id_freq, thresh, len(id_bins))
+                            if bin_idx >= 0:
+                                bg_col, fg_pen = id_bins[bin_idx]
+                            else:
+                                bg_col, fg_pen = canvas_bg, name_fg_pen
+                        else:
+                            bg_col, fg_pen = canvas_bg, name_fg_pen
+                    elif shade_mode == "Conservation":
+                        c_score = cons_scores[c_idx] if (cons_scores is not None and c_idx < len(cons_scores)) else 0
+                        min_score = thresh * 10.0
+                        if is_valid_base and c_score >= min_score and c_score > 0:
+                            base_bg, base_fg = aa_cache.get(ch_up, default_cell)
+                            if base_bg == canvas_bg:
+                                base_bg = QColor("#ffb300" if is_dark else "#f9a825")
+                                base_fg = QPen(QColor("#212121"))
+                            alpha = max(0.20, min(1.0, c_score / 11.0))
+                            bg_col = QColor(
+                                int(round(canvas_bg.red() * (1.0 - alpha) + base_bg.red() * alpha)),
+                                int(round(canvas_bg.green() * (1.0 - alpha) + base_bg.green() * alpha)),
+                                int(round(canvas_bg.blue() * (1.0 - alpha) + base_bg.blue() * alpha)),
+                            )
+                            fg_pen = base_fg if alpha >= 0.55 else name_fg_pen
                         else:
                             bg_col, fg_pen = canvas_bg, name_fg_pen
                     elif shade_mode == "Dots":
@@ -452,6 +516,8 @@ class QtAlignmentCanvas(QAbstractScrollArea):
             return
 
         mods = event.modifiers()
+        prev_row = self.controller.cursor_row
+        prev_col = self.controller.cursor_col
         self.controller.cursor_row = row
         if col is None:
             if mods & Qt.KeyboardModifier.ControlModifier:
@@ -468,14 +534,31 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                 self._dragging_name_row = row
             self.status_changed.emit(f"Selected: {self.controller.records[row].name}")
         else:
-            self.controller.selected_rows = {row}
-            self.controller.cursor_col = col
-            self.controller.block_drag_anchor = (row, col)
-            self.controller.block_selection = None
-            self._dragging_block = True
-            self.status_changed.emit(
-                f"Row {row + 1} ({self.controller.records[row].name}), Col {col + 1}"
-            )
+            if mods & Qt.KeyboardModifier.ShiftModifier:
+                anchor = self.controller.block_drag_anchor
+                if anchor is None:
+                    a_row = prev_row if 0 <= prev_row < len(self.controller.records) else row
+                    a_col = max(0, prev_col)
+                    anchor = (a_row, a_col)
+                self.controller.block_drag_anchor = anchor
+                self.controller.block_selection = (anchor[0], anchor[1], row, col)
+                self.controller.cursor_col = col
+                r0, r1 = min(anchor[0], row), max(anchor[0], row)
+                c0, c1 = min(anchor[1], col), max(anchor[1], col)
+                self.controller.selected_rows = set(range(r0, r1 + 1))
+                self._dragging_block = False
+                self.status_changed.emit(
+                    f"Block Selection: Rows {r0 + 1}-{r1 + 1}, Cols {c0 + 1}-{c1 + 1} ({c1 - c0 + 1} cols)"
+                )
+            else:
+                self.controller.selected_rows = {row}
+                self.controller.cursor_col = col
+                self.controller.block_drag_anchor = (row, col)
+                self.controller.block_selection = None
+                self._dragging_block = True
+                self.status_changed.emit(
+                    f"Row {row + 1} ({self.controller.records[row].name}), Col {col + 1}"
+                )
         self.viewport().update()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:

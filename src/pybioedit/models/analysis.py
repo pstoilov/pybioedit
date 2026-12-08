@@ -339,3 +339,99 @@ def compute_annotated_translations(
                 )
             )
     return tracks
+
+
+def identity_gradient_bin(col_freq: float, threshold: float, num_bins: int = 4) -> int:
+    """Map a column's identity fraction (0..1) into a discrete bin [0, num_bins - 1].
+
+    Returns -1 when `col_freq < threshold` (below shading cutoff).
+    """
+    if num_bins <= 0 or col_freq < threshold:
+        return -1
+    if threshold >= 1.0 or col_freq >= 1.0:
+        return num_bins - 1
+    span = max(1e-9, 1.0 - threshold)
+    frac = max(0.0, min(1.0, (col_freq - threshold) / span))
+    return min(num_bins - 1, int(frac * num_bins))
+
+
+# Livingstone & Barton (1993) CABIOS 9(6):745-756 / Jalview AMAS 10 physicochemical properties:
+# Bit order: Hydrophobic, Polar, Small, Proline, Tiny, Aliphatic, Aromatic, Positive, Negative, Charged
+_AMAS_PROPERTIES: dict[str, int] = {
+    "A": 0b0000100101,  # Hydrophobic, Small, Tiny
+    "C": 0b0000100101,  # Hydrophobic, Small, Tiny
+    "D": 0b1100000110,  # Polar, Small, Negative, Charged
+    "E": 0b1100000010,  # Polar, Negative, Charged
+    "F": 0b0001000001,  # Hydrophobic, Aromatic
+    "G": 0b0000100101,  # Hydrophobic, Small, Tiny
+    "H": 0b1011000011,  # Hydrophobic, Polar, Aromatic, Positive, Charged
+    "I": 0b0000010001,  # Hydrophobic, Aliphatic
+    "K": 0b1010000011,  # Hydrophobic, Polar, Positive, Charged
+    "L": 0b0000010001,  # Hydrophobic, Aliphatic
+    "M": 0b0000000001,  # Hydrophobic
+    "N": 0b0000000110,  # Polar, Small
+    "P": 0b0000001100,  # Small, Proline
+    "Q": 0b0000000010,  # Polar
+    "R": 0b1010000010,  # Polar, Positive, Charged
+    "S": 0b0000100110,  # Polar, Small, Tiny
+    "T": 0b0000000111,  # Hydrophobic, Polar, Small
+    "V": 0b0000010101,  # Hydrophobic, Small, Aliphatic
+    "W": 0b0001000011,  # Hydrophobic, Polar, Aromatic
+    "Y": 0b0001000011,  # Hydrophobic, Polar, Aromatic
+}
+_AMAS_ALL_BITS = (1 << 10) - 1
+
+
+def compute_conservation_scores(records: list[SequenceRecord]) -> list[int]:
+    """Compute per-column Livingstone & Barton (1993) / Jalview AMAS conservation scores (0..11).
+
+    * `11` (`*` in Jalview): 100% residue identity with no gaps.
+    * `10` (`+` in Jalview): All 10 physicochemical properties conserved (or identical non-gap
+      residues with gaps present).
+    * `0..9`: Number of conserved physicochemical properties across non-gap residues in the column.
+    """
+    if not records:
+        return []
+    n_cols = max(len(r) for r in records)
+    scores: list[int] = []
+
+    for c in range(n_cols):
+        residues: list[str] = []
+        has_gap = False
+        for r in records:
+            ch = r.seq[c].upper() if c < len(r) else "-"
+            if ch in ("-", ".", " "):
+                has_gap = True
+            else:
+                residues.append(ch)
+
+        if not residues:
+            scores.append(0)
+            continue
+
+        unique = set(residues)
+        if len(unique) == 1:
+            scores.append(10 if has_gap else 11)
+            continue
+
+        # Ignore ambiguous/non-standard residues (e.g. X, B, Z, *) when evaluating properties
+        known = {aa for aa in unique if aa in _AMAS_PROPERTIES}
+        if not known:
+            scores.append(0)
+            continue
+
+        all_have = _AMAS_ALL_BITS
+        any_have = 0
+        for aa in known:
+            mask = _AMAS_PROPERTIES[aa]
+            all_have &= mask
+            any_have |= mask
+
+        # A property is conserved if every residue has it (all_have) or none has it (~any_have)
+        conserved_mask = (all_have | (~any_have)) & _AMAS_ALL_BITS
+        conserved_count = conserved_mask.bit_count()
+        if has_gap:
+            conserved_count = min(9, conserved_count)
+        scores.append(conserved_count)
+
+    return scores

@@ -339,6 +339,43 @@ class AlignmentController:
         recs = [self.records[i] for i in targets if 0 <= i < len(self.records)]
         return format_fasta(recs) if recs else ""
 
+    def degap_selected_sequences(self) -> tuple[int, int]:
+        """Remove all gap characters ('-', '.') from selected unlocked sequences.
+
+        Returns `(modified_sequence_count, removed_gap_count)`.
+        """
+        rows = sorted(self.selected_rows)
+        if not rows and 0 <= self.cursor_row < len(self.records):
+            rows = [self.cursor_row]
+        if not rows:
+            return (0, 0)
+
+        targets: list[tuple[int, list[str], int]] = []
+        total_removed = 0
+        for row in rows:
+            if not (0 <= row < len(self.records)):
+                continue
+            rec = self.records[row]
+            if rec.locked:
+                continue
+            degapped = [ch for ch in rec.seq if ch not in ("-", ".")]
+            removed = len(rec.seq) - len(degapped)
+            if removed > 0:
+                targets.append((row, degapped, removed))
+                total_removed += removed
+
+        if not targets:
+            return (0, 0)
+
+        self.push_undo()
+        for row, degapped, _removed in targets:
+            self.records[row].seq = degapped
+        self.block_selection = None
+        self.block_drag_anchor = None
+        if 0 <= self.cursor_row < len(self.records):
+            self.cursor_col = min(self.cursor_col, len(self.records[self.cursor_row].seq))
+        return (len(targets), total_removed)
+
     def delete_selected_sequences(self) -> int:
         targets = sorted(self.selected_rows) if self.selected_rows else (
             [self.cursor_row] if self.records else []

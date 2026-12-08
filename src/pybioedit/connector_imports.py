@@ -124,6 +124,26 @@ def build_import_job_spec(
         kind = "Protein" if db == "protein" else "Nucleotide"
         return "ncbi_entrez", spec, f"NCBI {kind} Import ({label_ids})"
 
+    if source == "ncbi_gene":
+        raw_gids = payload.get("gene_ids") or payload.get("ids") or payload.get("id")
+        if isinstance(raw_gids, str):
+            gene_ids = [p.strip() for p in raw_gids.replace(";", ",").split(",") if p.strip()]
+        elif isinstance(raw_gids, (list, tuple)):
+            gene_ids = [str(p).strip() for p in raw_gids if str(p).strip()]
+        else:
+            gene_ids = []
+        if not gene_ids:
+            raise ValueError("NCBI Gene import requires at least one Gene ID.")
+
+        link_mode = str(payload.get("link_mode") or "refseq_rna").strip().lower()
+        spec = ToolJobSpec(
+            tool_id="ncbi_entrez",
+            records=[],
+            params={"db": "gene", "gene_ids": gene_ids, "link_mode": link_mode},
+        )
+        label_ids = f"#{gene_ids[0]}" if len(gene_ids) == 1 else f"#{gene_ids[0]} (+{len(gene_ids) - 1})"
+        return "ncbi_entrez", spec, f"NCBI Gene Import ({label_ids})"
+
     if source == "addgene":
         plasmid_id = str(payload.get("plasmid_id") or "").strip()
         name = str(payload.get("name") or "").strip()
