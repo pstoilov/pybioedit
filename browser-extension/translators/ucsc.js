@@ -3,12 +3,26 @@ globalThis.PyBioEditTranslators = globalThis.PyBioEditTranslators || [];
 globalThis.PyBioEditTranslators.push({
   id: "ucsc",
   label: "UCSC Genome Browser",
+  badge: "UCSC",
   matches: (url) => /^https:\/\/genome\.ucsc\.edu\/cgi-bin\/(hgTracks|hgBlat)/i.test(url),
 
-  detect: (doc, url) => ({
-    canInject: Boolean(doc.querySelector("textarea[name='userSeq']")),
-    canExtract: /hgTracks/i.test(url)
-  }),
+  detect: (doc, url) => {
+    const params = new URL(url).searchParams;
+    const db = params.get("db") || doc.querySelector("input[name='db']")?.value || "";
+    const posRaw =
+      params.get("position") ||
+      doc.querySelector("input[name='position']")?.value ||
+      doc.querySelector("#positionInput")?.value ||
+      "";
+    const canExtract = /hgTracks/i.test(url);
+    const shortPos = posRaw ? `${db ? db + " " : ""}${posRaw}` : db;
+    return {
+      canInject: Boolean(doc.querySelector("textarea[name='userSeq']")),
+      injectMolecule: "any",
+      canExtract,
+      extractLabel: shortPos ? `Import UCSC (${shortPos})` : "Import UCSC Region"
+    };
+  },
 
   inject: (doc, selection) => {
     const box = doc.querySelector("textarea[name='userSeq']");

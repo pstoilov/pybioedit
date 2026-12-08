@@ -14,21 +14,18 @@ globalThis.PyBioEditTranslators = globalThis.PyBioEditTranslators || [];
       if (clean && !ids.includes(clean)) ids.push(clean);
     };
 
-    // 1. Checked items on NCBI search results pages
     const checked = doc.querySelectorAll("input[type='checkbox'][name$='.uid']:checked");
     for (const cb of checked) {
       add(cb.value);
     }
     if (ids.length > 0) return ids;
 
-    // 2. Single-record accession in URL path (e.g., /nuccore/NM_000546.6 or /protein/NP_000537.3)
     const parsed = new URL(url);
     const pathMatch = parsed.pathname.match(/^\/(?:nuccore|nucleotide|protein)\/([A-Za-z0-9_.]+)\/?$/i);
     if (pathMatch && !["advanced", "limits", "term"].includes(pathMatch[1].toLowerCase())) {
       add(pathMatch[1]);
     }
 
-    // 3. Fallback: ncbi_uidlist meta tag on single-record pages
     if (ids.length === 0) {
       const meta = doc.querySelector("meta[name='ncbi_uidlist']");
       if (meta?.content) {
@@ -44,13 +41,24 @@ globalThis.PyBioEditTranslators = globalThis.PyBioEditTranslators || [];
   globalThis.PyBioEditTranslators.push({
     id: "ncbi_entrez",
     label: "NCBI Nucleotide / Protein",
+    badge: "NCBI",
     matches: (url) =>
       /^https:\/\/(?:www\.)?ncbi\.nlm\.nih\.gov\/(nuccore|nucleotide|protein)(?:\/|$|\?)/i.test(url),
 
-    detect: (doc, url) => ({
-      canInject: false,
-      canExtract: extractIds(doc, url).length > 0
-    }),
+    detect: (doc, url) => {
+      const ids = extractIds(doc, url);
+      const db = detectDb(url);
+      const kind = db === "protein" ? "Protein" : "Nucleotide";
+      let extractLabel = `Import NCBI ${kind}`;
+      if (ids.length === 1) extractLabel = `Import NCBI ${ids[0]}`;
+      else if (ids.length > 1) extractLabel = `Import ${ids.length} Checked NCBI Records`;
+      return {
+        canInject: false,
+        injectMolecule: "any",
+        canExtract: ids.length > 0,
+        extractLabel
+      };
+    },
 
     inject: () => false,
 

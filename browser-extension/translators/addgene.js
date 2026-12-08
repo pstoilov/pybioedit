@@ -91,12 +91,20 @@ globalThis.PyBioEditTranslators = globalThis.PyBioEditTranslators || [];
   globalThis.PyBioEditTranslators.push({
     id: "addgene",
     label: "Addgene Plasmid",
+    badge: "ADDG",
     matches: (url) => /^https:\/\/(?:www\.)?addgene\.org\/\d+(?:\/|$)/i.test(url),
 
-    detect: (_doc, url) => ({
-      canInject: false,
-      canExtract: Boolean(extractPlasmidId(url))
-    }),
+    detect: (doc, url) => {
+      const pid = extractPlasmidId(url);
+      const name = pid ? extractPlasmidName(doc, pid) : "";
+      const shortName = name && name.length <= 24 ? `${name} (#${pid})` : `#${pid}`;
+      return {
+        canInject: false,
+        injectMolecule: "any",
+        canExtract: Boolean(pid),
+        extractLabel: pid ? `Import Addgene ${shortName}` : "Import Addgene Plasmid"
+      };
+    },
 
     inject: () => false,
 
@@ -110,7 +118,6 @@ globalThis.PyBioEditTranslators = globalThis.PyBioEditTranslators || [];
       let { gbkUrls, dnaUrls, fastaUrls } = scanLinks(doc, url);
       let inlineSeq = extractInlineSequence(doc);
 
-      // If clicked on the main plasmid page, inspect /sequences/ using the browser's session cookies
       if (
         gbkUrls.length === 0 &&
         dnaUrls.length === 0 &&
@@ -132,7 +139,6 @@ globalThis.PyBioEditTranslators = globalThis.PyBioEditTranslators || [];
         }
       }
 
-      // Download sequence content directly inside the authenticated browser session
       let genbankText = inlineSeq.genbank_text || "";
       let snapgeneB64 = "";
       let fastaText = inlineSeq.fasta_text || "";

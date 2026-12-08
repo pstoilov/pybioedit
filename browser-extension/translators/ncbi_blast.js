@@ -3,13 +3,24 @@ globalThis.PyBioEditTranslators = globalThis.PyBioEditTranslators || [];
 globalThis.PyBioEditTranslators.push({
   id: "ncbi_blast",
   label: "NCBI BLAST",
+  badge: "BLST",
   matches: (url) => /^https:\/\/blast\.ncbi\.nlm\.nih\.gov\/Blast\.cgi/i.test(url),
 
   detect: (doc, url) => {
-    const rid = new URL(url).searchParams.get("RID") || doc.querySelector("input[name='RID']")?.value;
+    const params = new URL(url).searchParams;
+    const rid = params.get("RID") || doc.querySelector("input[name='RID']")?.value || "";
+    const program = (
+      params.get("PROGRAM") ||
+      doc.querySelector("input[name='PROGRAM']")?.value ||
+      "blastn"
+    ).toLowerCase();
+    const canInject = Boolean(doc.querySelector("#seq"));
+    const injectMolecule = program === "blastp" || program === "tblastn" ? "protein" : "dna";
     return {
-      canInject: Boolean(doc.querySelector("#seq")),
-      canExtract: Boolean(rid)
+      canInject,
+      injectMolecule,
+      canExtract: Boolean(rid),
+      extractLabel: rid ? `Import BLAST Hits (${rid})` : "Import BLAST Hits"
     };
   },
 

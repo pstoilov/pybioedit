@@ -92,7 +92,7 @@ class ConnectorServer:
                             "app": "PyBioEdit",
                             "version": server_ref.app_version,
                             "api_version": "1",
-                            "capabilities": ["selection", "import.ncbi_blast", "import.ucsc", "import.ncbi_nuccore", "import.ncbi_protein", "import.addgene"],
+                            "capabilities": ["selection", "import.ncbi_blast", "import.ucsc", "import.ncbi_nuccore", "import.ncbi_protein", "import.addgene", "import.ensembl", "import.uniprot"],
                         },
                     )
                     return

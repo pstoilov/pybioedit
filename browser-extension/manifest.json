@@ -1,8 +1,14 @@
 {
   "manifest_version": 3,
   "name": "PyBioEdit Connector",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Send sequences from PyBioEdit to online bioinformatics tools and import results back.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "permissions": [
     "activeTab"
   ],
@@ -15,7 +21,12 @@
   },
   "action": {
     "default_title": "PyBioEdit Connector",
-    "default_popup": "popup/popup.html"
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
   },
   "content_scripts": [
     {
@@ -24,13 +35,18 @@
         "https://genome.ucsc.edu/*",
         "https://www.ncbi.nlm.nih.gov/*",
         "https://www.addgene.org/*",
-        "https://addgene.org/*"
+        "https://addgene.org/*",
+        "https://*.ensembl.org/*",
+        "https://www.uniprot.org/*",
+        "https://uniprot.org/*"
       ],
       "js": [
         "translators/ncbi_blast.js",
         "translators/ucsc.js",
         "translators/ncbi_entrez.js",
         "translators/addgene.js",
+        "translators/ensembl.js",
+        "translators/uniprot.js",
         "content.js"
       ],
       "run_at": "document_idle"

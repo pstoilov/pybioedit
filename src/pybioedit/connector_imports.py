@@ -155,4 +155,50 @@ def build_import_job_spec(
         label = name or (f"#{plasmid_id}" if plasmid_id else "Plasmid")
         return "addgene", spec, f"Addgene Import ({label})"
 
+    if source == "ensembl":
+        ensembl_id = str(payload.get("ensembl_id") or payload.get("id") or "").strip()
+        species = str(payload.get("species") or "homo_sapiens").strip()
+        region = str(payload.get("region") or "").strip()
+        seq_type = str(payload.get("seq_type") or "").strip().lower()
+        rest_base = str(payload.get("rest_base") or "").strip()
+
+        if not ensembl_id and not region:
+            raise ValueError("Ensembl import requires an Ensembl ID or genomic region.")
+
+        params = {
+            "ensembl_id": ensembl_id,
+            "species": species,
+            "region": region,
+            "seq_type": seq_type,
+        }
+        if rest_base:
+            params["rest_base"] = rest_base
+
+        spec = ToolJobSpec(
+            tool_id="ensembl",
+            records=[],
+            params=params,
+        )
+        label = ensembl_id or f"{species} {region}"
+        return "ensembl", spec, f"Ensembl Import ({label})"
+
+    if source == "uniprot":
+        raw_accs = payload.get("accessions") or payload.get("accession") or payload.get("ids")
+        if isinstance(raw_accs, str):
+            accs = [p.strip() for p in raw_accs.replace(";", ",").split(",") if p.strip()]
+        elif isinstance(raw_accs, (list, tuple)):
+            accs = [str(p).strip() for p in raw_accs if str(p).strip()]
+        else:
+            accs = []
+        if not accs:
+            raise ValueError("UniProt import requires at least one accession.")
+
+        spec = ToolJobSpec(
+            tool_id="uniprot",
+            records=[],
+            params={"accessions": accs},
+        )
+        label = accs[0] if len(accs) == 1 else f"{accs[0]} (+{len(accs) - 1})"
+        return "uniprot", spec, f"UniProt Import ({label})"
+
     raise ValueError(f"Unsupported browser import source: '{source or 'unknown'}'.")

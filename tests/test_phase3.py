@@ -34,7 +34,7 @@ class TestPhase3ToolsAndApis(unittest.TestCase):
             local_ids,
             {"mafft", "muscle", "clustalo", "blastn", "primer3_core", "plannotate"},
         )
-        self.assertEqual(remote_ids, {"ncbi_blast", "ucsc_api", "ncbi_entrez", "addgene"})
+        self.assertEqual(remote_ids, {"ncbi_blast", "ucsc_api", "ncbi_entrez", "addgene", "ensembl", "uniprot"})
 
     def test_cancellable_subprocess_raises_on_cancel_event(self) -> None:
         cancel_ev = threading.Event()

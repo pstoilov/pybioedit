@@ -16,7 +16,23 @@ async function apiRequest(path, options = {}) {
   return data;
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+function updateTabBadge(tabId, msg) {
+  if (!tabId) return;
+  if (msg.supported && (msg.canInject || msg.canExtract)) {
+    chrome.action.setBadgeText({ tabId, text: msg.badge || "ON" });
+    chrome.action.setBadgeBackgroundColor({ tabId, color: "#0f766e" });
+  } else {
+    chrome.action.setBadgeText({ tabId, text: "" });
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === "PAGE_STATUS") {
+    updateTabBadge(sender?.tab?.id, msg);
+    sendResponse({ ok: true });
+    return;
+  }
+
   (async () => {
     try {
       if (msg.type === "HEALTH") {
@@ -54,5 +70,5 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({ ok: false, error: err.message || "PyBioEdit is not running" });
     }
   })();
-  return true; // Keep message channel open for async response
+  return true;
 });

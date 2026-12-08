@@ -30,6 +30,8 @@ from .primer3_tool import HAS_PRIMER3_PY, Primer3Tool, extract_primers_from_prim
 from .registry import ToolRegistry, find_tool_executable
 from .remote import (
     AddgeneImportTool,
+    EnsemblImportTool,
+    UniProtImportTool,
     NcbiBlastOnlineTool,
     NcbiEntrezTool,
     UcscGenomeBrowserTool,
@@ -65,6 +67,8 @@ def create_default_tool_registry() -> ToolRegistry:
     reg.register(UcscGenomeBrowserTool())
     reg.register(NcbiEntrezTool())
     reg.register(AddgeneImportTool())
+    reg.register(EnsemblImportTool())
+    reg.register(UniProtImportTool())
     return reg
 
 
@@ -87,6 +91,8 @@ __all__ = [
     "MultipleAlignerTool",
     "MuscleOptions",
     "AddgeneImportTool",
+    "EnsemblImportTool",
+    "UniProtImportTool",
     "NcbiBlastOnlineTool",
     "NcbiEntrezTool",
     "PlannotateTool",
