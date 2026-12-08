@@ -21,6 +21,11 @@ DEFAULT_TOOL_ALIASES: dict[str, tuple[str, ...]] = {
     "makeblastdb": ("makeblastdb", "makeblastdb.exe"),
     "primer3_core": ("primer3_core", "primer3_core.exe", "primer3", "primer3.exe"),
     "plannotate": ("plannotate", "plannotate.exe", "plannotate.bat"),
+    "viennarna": ("RNAfold", "RNAfold.exe", "rnafold", "rnafold.exe"),
+    "rnafold": ("RNAfold", "RNAfold.exe", "rnafold", "rnafold.exe"),
+    "rnaalifold": ("RNAalifold", "RNAalifold.exe", "rnaalifold", "rnaalifold.exe"),
+    "rnacofold": ("RNAcofold", "RNAcofold.exe", "rnacofold", "rnacofold.exe"),
+    "rnaplot": ("RNAplot", "RNAplot.exe", "rnaplot", "rnaplot.exe"),
 }
 
 
@@ -50,18 +55,26 @@ def find_tool_executable(
     aliases: tuple[str, ...] | None = None,
 ) -> str | None:
     """Locate a CLI executable: user preference path -> pybioedit/bin -> system PATH."""
-    if configured_path and configured_path.strip():
-        cand = Path(configured_path.strip()).expanduser()
-        if cand.is_file():
-            return str(cand.resolve())
-        resolved_from_path = shutil.which(configured_path.strip())
-        if resolved_from_path:
-            return resolved_from_path
-
     key = tool_name.strip().lower()
     cand_aliases = aliases or DEFAULT_TOOL_ALIASES.get(
         key, (key, f"{key}.exe", f"{key}.bat")
     )
+
+    if configured_path and configured_path.strip():
+        cand = Path(configured_path.strip()).expanduser()
+        if cand.is_dir():
+            for d in (cand, cand / "bin"):
+                if not d.is_dir():
+                    continue
+                for alias in cand_aliases:
+                    hit = d / alias
+                    if _is_runnable_binary(hit):
+                        return str(hit.resolve())
+        elif cand.is_file():
+            return str(cand.resolve())
+        resolved_from_path = shutil.which(configured_path.strip())
+        if resolved_from_path:
+            return resolved_from_path
 
     bin_dir = get_external_bin_dir()
     search_dirs: list[Path] = [

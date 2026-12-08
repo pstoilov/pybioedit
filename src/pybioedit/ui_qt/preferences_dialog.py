@@ -166,6 +166,12 @@ class QtPreferencesDialog(QDialog):
         for key in EXTERNAL_TOOL_KEYS:
             row = QHBoxLayout()
             edit = QLineEdit(self._working.tool_paths.get(key, ""), tab)
+            if key == "viennarna":
+                edit.setPlaceholderText("Path to ViennaRNA folder or RNAfold executable")
+                edit.setToolTip(
+                    "Point to the ViennaRNA Package install/bin folder or directly to RNAfold "
+                    "(RNAalifold, RNAcofold, and RNAplot are resolved from the same directory)."
+                )
             self._tool_edits[key] = edit
             row.addWidget(edit, stretch=1)
             btn = QPushButton("Browse...", tab)

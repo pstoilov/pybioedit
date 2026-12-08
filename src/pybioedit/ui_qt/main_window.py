@@ -344,6 +344,8 @@ class QtMainWindow(QMainWindow):
         tools_m.addSeparator()
         self._add_menu_action(tools_m, "Restriction Digest & Gel Simulation...", self.open_restriction_digest, "tool.restriction_digest")
         self._add_menu_action(tools_m, "Compare Sequences by Restriction Digest...", self.open_digest_comparison, "tool.digest_comparison")
+        tools_m.addSeparator()
+        self._add_menu_action(tools_m, "RNA Secondary Structure (ViennaRNA)...", self.open_viennarna_dialog, "tool.viennarna")
 
         view_m = mb.addMenu("&View")
         view_m.addAction(self._actions["view.zoom_in"])
@@ -495,6 +497,7 @@ class QtMainWindow(QMainWindow):
         menu.addAction("Reverse", lambda: self.transform_selected("reverse"))
         menu.addSeparator()
         menu.addAction("Design PCR Primers (Primer3)...", self.open_primer3_dialog)
+        menu.addAction("RNA Secondary Structure (ViennaRNA)...", self.open_viennarna_dialog)
         menu.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
         menu.addAction("NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"))
         menu.exec(global_pos)
@@ -1113,6 +1116,32 @@ class QtMainWindow(QMainWindow):
         )
         win.show()
         self._child_windows.append(win)
+
+    def open_viennarna_dialog(self) -> None:
+        if not self.controller.records:
+            QMessageBox.information(self, "ViennaRNA", "Open or create a nucleotide sequence first.")
+            return
+        from .rna_fold_dialog import QtViennaRnaDialog
+
+        def _annotate(rec_idx: int, anns: list[SequenceAnnotation]) -> None:
+            if 0 <= rec_idx < len(self.controller.records) and anns:
+                self.controller.push_undo()
+                self.controller.records[rec_idx].annotations.extend(anns)
+                self._refresh_canvas()
+                self.statusBar().showMessage(
+                    f"Added {len(anns)} ViennaRNA stem annotation(s) to {self.controller.records[rec_idx].name}"
+                )
+
+        dlg = QtViennaRnaDialog(
+            records=self.controller.records,
+            selected_rows=set(self.controller.selected_rows),
+            preferences=self.preferences,
+            on_annotate_record=_annotate,
+            on_open_preferences=self.open_preferences,
+            parent=self,
+        )
+        dlg.show()
+        self._child_windows.append(dlg)
 
     def open_entropy_plot(self) -> None:
         if not self.controller.records:

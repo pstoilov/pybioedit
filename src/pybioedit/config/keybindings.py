@@ -82,6 +82,7 @@ ACTION_GROUPS: list[tuple[str, list[str]]] = [
             "tool.contig",
             "tool.restriction_digest",
             "tool.digest_comparison",
+            "tool.viennarna",
         ],
     ),
     (
@@ -157,6 +158,7 @@ ACTION_LABELS: dict[str, str] = {
     "tool.contig": "Contig Assembly (OLC)...",
     "tool.restriction_digest": "Restriction Digest & Gel Simulation...",
     "tool.digest_comparison": "Compare Sequences by Restriction Digest...",
+    "tool.viennarna": "RNA Secondary Structure (ViennaRNA)...",
     # View
     "view.zoom_in": "Zoom In",
     "view.zoom_out": "Zoom Out",

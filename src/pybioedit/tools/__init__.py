@@ -28,6 +28,23 @@ from .plannotate_tool import PlannotateTool
 from .primer3_config import Primer3Config, build_boulder_io
 from .primer3_tool import HAS_PRIMER3_PY, Primer3Tool, extract_primers_from_primer3_dict
 from .registry import ToolRegistry, find_tool_executable
+from .vienna_rna import (
+    RNAPLOT_LAYOUTS,
+    RnaBasePair,
+    RnaFoldOptions,
+    RnaFoldOutput,
+    RnaStem,
+    ViennaRnaTool,
+    detect_viennarna_installation,
+    extract_stems_from_pairs,
+    find_viennarna_executable,
+    get_viennarna_version,
+    parse_dot_bracket_pairs,
+    parse_rnafold_stdout,
+    plot_rna_structure,
+    run_rnaplot_svg,
+    stems_to_annotations,
+)
 from .remote import (
     AddgeneImportTool,
     EnsemblImportTool,
@@ -63,6 +80,7 @@ def create_default_tool_registry() -> ToolRegistry:
     reg.register(LocalBlastTool())
     reg.register(Primer3Tool())
     reg.register(PlannotateTool())
+    reg.register(ViennaRnaTool())
     reg.register(NcbiBlastOnlineTool())
     reg.register(UcscGenomeBrowserTool())
     reg.register(NcbiEntrezTool())
@@ -96,6 +114,21 @@ __all__ = [
     "NcbiBlastOnlineTool",
     "NcbiEntrezTool",
     "PlannotateTool",
+    "RNAPLOT_LAYOUTS",
+    "RnaBasePair",
+    "RnaFoldOptions",
+    "RnaFoldOutput",
+    "RnaStem",
+    "ViennaRnaTool",
+    "detect_viennarna_installation",
+    "extract_stems_from_pairs",
+    "find_viennarna_executable",
+    "get_viennarna_version",
+    "parse_dot_bracket_pairs",
+    "parse_rnafold_stdout",
+    "plot_rna_structure",
+    "run_rnaplot_svg",
+    "stems_to_annotations",
     "Primer3Config",
     "Primer3DesignStats",
     "PrimerOligoStats",

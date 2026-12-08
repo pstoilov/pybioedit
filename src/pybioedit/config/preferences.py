@@ -23,6 +23,7 @@ EXTERNAL_TOOL_KEYS: tuple[str, ...] = (
     "makeblastdb",
     "primer3_core",
     "plannotate",
+    "viennarna",
 )
 
 

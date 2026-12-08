@@ -70,6 +70,7 @@ All tools run asynchronously in background worker threads with live progress upd
 * **Primer3 Design:** Design PCR primer pairs and internal probes (TaqMan/hybridization) with customizable naming, thermodynamic parameters, and a non-modal oligo/pair statistics panel.
 * **Local BLAST+ & Online NCBI QBLAST:** Run local `blastn`/`blastp`/`blastx`/`tblastn` or submit jobs to NCBI QBLAST. Inspect HSP alignments, annotate hits directly onto your query, and batch-retrieve GenBank subject sequences.
 * **pLannotate:** Automatically annotate engineered plasmids using local pLannotate if installed.
+* **RNA Secondary Structure (ViennaRNA):** Predict single-sequence MFE/centroid folds (`RNAfold`), alignment consensus structures (`RNAalifold`), and 2-sequence dimers (`RNAcofold`) with 2D SVG visualization (`RNAplot`), SVG/PNG export, and one-click stem annotation back onto your sequence.
 
 ---
 
@@ -102,9 +103,41 @@ PyBioEdit runs a local loopback server on `http://127.0.0.1:27182` while open. W
 ### Preferences
 Open **Edit -> Preferences** to configure:
 * **NCBI Settings:** Email address and optional NCBI API key (recommended for higher Entrez/BLAST rate limits).
-* **External Tool Paths:** Custom paths for `mafft`, `muscle`, `clustalo`, `blastn`/`blastp`, `primer3_core`, and `plannotate`.
+* **External Tool Paths:** Custom paths for `mafft`, `muscle`, `clustalo`, `blastn`/`blastp`, `primer3_core`, `plannotate`, and `viennarna`.
 * **SSL Verification:** Enabled by default (`verify_ssl=True`); disable only on corporate networks with self-signed inspection proxies.
 * **Themes & Keybindings:** Switch light/dark themes and customize keyboard shortcuts.
+
+### Installing & Configuring ViennaRNA (Local Binaries)
+
+PyBioEdit integrates with the locally installed **ViennaRNA Package** (`RNAfold`, `RNAalifold`, `RNAcofold`, and `RNAplot`) without bundling its binaries.
+
+#### 1. Install the ViennaRNA Package
+* **Windows:**
+  1. Download the official Windows installer from the TBI University of Vienna website: `https://www.tbi.univie.ac.at/RNA/#download`
+  2. Run the installer (default location: `C:\Program Files (x86)\ViennaRNA Package\`).
+  3. *Note:* The Windows installer does not automatically add ViennaRNA to your system `PATH`. PyBioEdit automatically checks `C:\Program Files (x86)\ViennaRNA Package` and `C:\Program Files\ViennaRNA Package`, or you can set a custom path below.
+* **macOS:**
+  * Install the official `.dmg` package from `https://www.tbi.univie.ac.at/RNA/#download`, **or** install via Bioconda / Pixi:
+    ```bash
+    conda install -c bioconda viennarna
+    ```
+* **Linux:**
+  * **Ubuntu / Debian:** Download the `.deb` package from the ViennaRNA download page (or install from Bioconda):
+    ```bash
+    sudo apt install ./viennarna_*.deb
+    ```
+  * **Fedora / openSUSE:** Download the matching `.rpm` package from the ViennaRNA download page and install with `dnf` or `zypper`.
+  * **Bioconda / Pixi (any Linux/macOS):**
+    ```bash
+    conda install -c bioconda viennarna
+    ```
+
+#### 2. Configure the Path in PyBioEdit
+If ViennaRNA is installed in a non-default location (such as a Conda environment or custom folder):
+1. Open **Edit -> Preferences** and select the **External Tools & APIs** tab.
+2. Locate the **`viennarna:`** field and click **Browse...** to select your `RNAfold` executable (e.g., `C:\Program Files (x86)\ViennaRNA Package\RNAfold.exe` or `/path/to/env/bin/RNAfold`), or paste the path to the ViennaRNA `bin` folder directly.
+3. Click **Save**. PyBioEdit automatically resolves `RNAalifold`, `RNAcofold`, and `RNAplot` from the same directory.
+4. Open **Tools -> RNA Secondary Structure (ViennaRNA)...** (or right-click a sequence name) to verify that the green **"ViennaRNA detected"** banner appears at the top of the dialog.
 
 ### Troubleshooting the Browser Connector
 * **Extension shows *"PyBioEdit not running"*:**

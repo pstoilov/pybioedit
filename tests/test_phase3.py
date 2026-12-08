@@ -32,7 +32,7 @@ class TestPhase3ToolsAndApis(unittest.TestCase):
         remote_ids = {p.tool_id for p in reg.remote_plugins()}
         self.assertEqual(
             local_ids,
-            {"mafft", "muscle", "clustalo", "blastn", "primer3_core", "plannotate"},
+            {"mafft", "muscle", "clustalo", "blastn", "primer3_core", "plannotate", "viennarna"},
         )
         self.assertEqual(remote_ids, {"ncbi_blast", "ucsc_api", "ncbi_entrez", "addgene", "ensembl", "uniprot"})
 
