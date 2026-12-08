@@ -181,6 +181,17 @@ jobs:
           name: PyBioEdit-Linux-Ubuntu-x86_64
           path: dist/PyBioEdit-Linux-Ubuntu-x86_64
 
+      - name: Build browser extension packages (Chrome & Firefox)
+        if: runner.os == 'Linux'
+        run: python3 scripts/build_extension.py --out-dir dist-ext
+
+      - name: Upload artifact (Browser Extensions)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PyBioEdit-Browser-Extensions
+          path: dist-ext/*
+
       - name: Upload artifact (Windows)
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
