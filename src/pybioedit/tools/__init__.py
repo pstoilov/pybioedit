@@ -29,7 +29,9 @@ from .primer3_config import Primer3Config, build_boulder_io
 from .primer3_tool import HAS_PRIMER3_PY, Primer3Tool, extract_primers_from_primer3_dict
 from .registry import ToolRegistry, find_tool_executable
 from .remote import (
+    AddgeneImportTool,
     NcbiBlastOnlineTool,
+    NcbiEntrezTool,
     UcscGenomeBrowserTool,
     UcscTrackInfo,
     fetch_ucsc_genome_tracks,
@@ -61,6 +63,8 @@ def create_default_tool_registry() -> ToolRegistry:
     reg.register(PlannotateTool())
     reg.register(NcbiBlastOnlineTool())
     reg.register(UcscGenomeBrowserTool())
+    reg.register(NcbiEntrezTool())
+    reg.register(AddgeneImportTool())
     return reg
 
 
@@ -82,7 +86,9 @@ __all__ = [
     "MafftOptions",
     "MultipleAlignerTool",
     "MuscleOptions",
+    "AddgeneImportTool",
     "NcbiBlastOnlineTool",
+    "NcbiEntrezTool",
     "PlannotateTool",
     "Primer3Config",
     "Primer3DesignStats",

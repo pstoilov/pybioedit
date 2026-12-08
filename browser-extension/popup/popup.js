@@ -36,12 +36,26 @@ async function init() {
 
 btnInject.addEventListener("click", async () => {
   const sel = await chrome.runtime.sendMessage({ type: "GET_SELECTION" });
-  if (!sel?.ok || !sel.data?.active) {
+  const selected = sel?.data?.selected?.length
+    ? sel.data.selected
+    : (sel?.data?.active ? [sel.data.active] : []);
+  if (!sel?.ok || selected.length === 0) {
     logEl.textContent = sel?.error || "No active sequence in PyBioEdit.";
     return;
   }
-  const res = await chrome.tabs.sendMessage(activeTabId, { type: "INJECT", active: sel.data.active });
-  logEl.textContent = res?.ok ? `Inserted ${sel.data.active.name}.` : (res?.error || "Inject failed.");
+  const res = await chrome.tabs.sendMessage(activeTabId, {
+    type: "INJECT",
+    active: sel.data.active,
+    selection: sel.data
+  });
+  if (res?.ok) {
+    logEl.textContent =
+      selected.length > 1
+        ? `Inserted ${selected.length} sequences.`
+        : `Inserted ${selected[0].name}.`;
+  } else {
+    logEl.textContent = res?.error || "Inject failed.";
+  }
 });
 
 btnExtract.addEventListener("click", async () => {

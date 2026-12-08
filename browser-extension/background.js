@@ -30,6 +30,23 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           body: JSON.stringify(msg.payload)
         });
         sendResponse({ ok: true, data });
+      } else if (msg.type === "FETCH_REMOTE") {
+        const resp = await fetch(msg.url, { credentials: "include" });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status} fetching ${msg.url}`);
+        }
+        if (msg.asBase64) {
+          const buf = await resp.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = "";
+          const chunk = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+          }
+          sendResponse({ ok: true, base64: btoa(binary) });
+        } else {
+          sendResponse({ ok: true, text: await resp.text() });
+        }
       } else {
         sendResponse({ ok: false, error: `Unknown message type: ${msg.type}` });
       }

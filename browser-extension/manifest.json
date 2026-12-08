@@ -3,9 +3,12 @@
   "name": "PyBioEdit Connector",
   "version": "0.1.0",
   "description": "Send sequences from PyBioEdit to online bioinformatics tools and import results back.",
-  "permissions": ["activeTab"],
+  "permissions": [
+    "activeTab"
+  ],
   "host_permissions": [
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "https://*.addgene.org/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -18,11 +21,16 @@
     {
       "matches": [
         "https://blast.ncbi.nlm.nih.gov/*",
-        "https://genome.ucsc.edu/*"
+        "https://genome.ucsc.edu/*",
+        "https://www.ncbi.nlm.nih.gov/*",
+        "https://www.addgene.org/*",
+        "https://addgene.org/*"
       ],
       "js": [
         "translators/ncbi_blast.js",
         "translators/ucsc.js",
+        "translators/ncbi_entrez.js",
+        "translators/addgene.js",
         "content.js"
       ],
       "run_at": "document_idle"

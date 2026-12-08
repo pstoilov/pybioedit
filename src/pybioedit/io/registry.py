@@ -123,13 +123,19 @@ def biopython_to_pybioedit(bio_rec) -> SequenceRecord:
             str(k): [str(x) for x in (v if isinstance(v, list) else [v])]
             for k, v in (getattr(feat, "qualifiers", {}) or {}).items()
         }
+        region_name = (quals_dict.get("region_name") or [None])[0]
         feat_name = (
-            (quals_dict.get("gene") or [None])[0]
+            region_name
+            or (quals_dict.get("gene") or [None])[0]
             or (quals_dict.get("product") or [None])[0]
             or (quals_dict.get("label") or [None])[0]
             or feat_type
         )
-        feat_label = (quals_dict.get("label") or [None])[0] or feat_name[:12]
+        feat_label = (
+            (region_name[:12] if region_name else None)
+            or (quals_dict.get("label") or [None])[0]
+            or feat_name[:12]
+        )
         raw_color = (
             (quals_dict.get("ApEinfo_fwdcolor") or [None])[0]
             or (quals_dict.get("color") or [None])[0]

@@ -166,15 +166,21 @@ def _parse_genbank_features(
             if not has_user_meta and segments == [(1, seq_len)]:
                 continue
 
+        region_name = (qualifiers.get("region_name") or [None])[0]
         name = (
-            (qualifiers.get("gene") or [None])[0]
+            region_name
+            or (qualifiers.get("gene") or [None])[0]
             or (qualifiers.get("product") or [None])[0]
             or (qualifiers.get("label") or [None])[0]
             or (qualifiers.get("standard_name") or [None])[0]
             or (qualifiers.get("locus_tag") or [None])[0]
             or feat_key
         )
-        label = (qualifiers.get("label") or [None])[0] or name[:12]
+        label = (
+            (region_name[:12] if region_name else None)
+            or (qualifiers.get("label") or [None])[0]
+            or name[:12]
+        )
 
         std_names = qualifiers.get("standard_name", [])
         mapped_cat = _GB_KEY_TO_CATEGORY.get(feat_key.lower())

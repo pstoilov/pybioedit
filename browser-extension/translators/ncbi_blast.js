@@ -13,10 +13,10 @@ globalThis.PyBioEditTranslators.push({
     };
   },
 
-  inject: (doc, active) => {
+  inject: (doc, selection) => {
     const box = doc.querySelector("#seq");
     if (!box) return false;
-    box.value = active.fasta || active.sequence;
+    box.value = selection.fasta || selection.active?.fasta || selection.sequence || "";
     box.dispatchEvent(new Event("input", { bubbles: true }));
     return true;
   },

@@ -14,9 +14,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     const caps = translator.detect(document, window.location.href);
     sendResponse({ ok: true, supported: true, id: translator.id, label: translator.label, ...caps });
   } else if (msg.type === "INJECT") {
-    const applied = translator.inject(document, msg.active);
+    const target = msg.selection || msg.active;
+    const applied = translator.inject(document, target);
     sendResponse({ ok: applied, error: applied ? null : "Target input not found on page." });
   } else if (msg.type === "EXTRACT") {
-    sendResponse({ ok: true, data: translator.extract(document, window.location.href) });
+    Promise.resolve(translator.extract(document, window.location.href))
+      .then((data) => sendResponse({ ok: true, data }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || "Extract failed." }));
+    return true; // Keep message channel open for async extractors
   }
 });
