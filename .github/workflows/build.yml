@@ -2,7 +2,7 @@ name: Test, Build & Release Cross-Platform Binaries
 
 on:
   push:
-    branches: [main, "release/**"]
+    branches: [main, "release/1.1.*"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
