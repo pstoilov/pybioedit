@@ -74,14 +74,26 @@ class ConnectorServer:
                 self.send_header("Access-Control-Allow-Headers", "Content-Type, X-PyBioEdit-Connector")
                 self.send_header("Access-Control-Allow-Private-Network", "true")
 
-            def _send_json(self, status: int, body: dict[str, Any]) -> None:
+            def _drain_request_body(self, length: int, max_drain: int = 65536) -> None:
+                """Discard up to `max_drain` buffered request bytes so Windows Winsock sends FIN instead of RST."""
+                remaining = min(max(0, length), max_drain)
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 4096))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+
+            def _send_json(self, status: int, body: dict[str, Any], close: bool = False) -> None:
                 raw = json.dumps(body).encode("utf-8")
                 self.send_response(status)
                 self._send_cors_headers()
+                if close:
+                    self.send_header("Connection", "close")
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
+                self.wfile.flush()
 
             def do_OPTIONS(self) -> None:
                 if not self._is_authorized():
@@ -142,12 +154,15 @@ class ConnectorServer:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid Content-Length"})
                     return
                 if length > server_ref.max_body_bytes:
+                    self._drain_request_body(length)
+                    self.close_connection = True
                     self._send_json(
                         HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                         {
                             "ok": False,
                             "error": f"Payload exceeds {server_ref.max_body_bytes} byte limit",
                         },
+                        close=True,
                     )
                     return
 
