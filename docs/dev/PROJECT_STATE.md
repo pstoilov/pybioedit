@@ -1,0 +1,49 @@
+# PyBioEdit — Project State (Living Anchor)
+
+> **Purpose:** Fast-load executive snapshot for developers and AI sessions. Read this file first before making architectural or feature changes.
+
+---
+
+## 1. Current Baseline
+
+* **Active Branch:** `main` (release branches follow `release/v1.1.*`; releases are published on annotated `v*` tags).
+* **Latest Tagged Release:** `v1.1.0` (preceded by `v1.0.2`, `v1.0.0`).
+* **Codebase Size:** 72 Python modules (~27.5k lines) in `src/pybioedit/`, 11 JS modules (~1.2k lines) in `browser-extension/`, 56 test files (196+ unit tests).
+* **Primary Stack:** Python 3.10+ (CI builds on 3.12), PySide6 (Qt6), `primer3-py`, `qtawesome`, optional `biopython`.
+* **CI/CD Targets:** Ubuntu (`ubuntu-latest`), openSUSE Leap (`registry.opensuse.org/opensuse/leap:latest`), Windows (`windows-latest`), macOS arm64 (`macos-latest`), plus Chrome `.zip` & Firefox `.xpi` browser extension packages.
+
+---
+
+## 2. Subsystem Health Matrix
+
+| Subsystem | Primary Modules | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| **Core Models & Analysis** | `models/*.py`, `variant_caller.py` | Stable | Pure Python (zero Qt dependency). |
+| **Controllers & Undo** | `controllers/*.py` | Stable | Decoupled from Qt widgets; supports multi-row selection, degap, shift-click ranges. |
+| **Multi-Format I/O & Export** | `io/*.py` | Stable | FASTA, GenBank, SnapGene `.dna`, Clustal, PHYLIP, EMBL/FASTQ/Stockholm/NEXUS, AB1/SCF, SVG/PDF/PNG. |
+| **Alignment & Editor UI** | `ui_qt/main_window.py`, `alignment_canvas.py`, `seq_editor_window.py` | Active | Shading modes: Color, Identity, Conservation (AMAS), Dots; Zappo/Taylor AA schemes; grouped `QTreeWidget` shortcuts. |
+| **Molecular Biology UI** | `plasmid_map_window.py`, `digest_window.py`, `digest_compare_window.py`, `gel_canvas.py`, `trace_window.py` | Stable | Circular/linear maps, virtual digests, Southern blot overlays, Sanger trace peak editing. |
+| **Local CLI Tools** | `tools/aligners.py`, `local_blast.py`, `primer3_tool.py`, `plannotate_tool.py`, `vienna_rna.py` | Active | MUSCLE v5.3 bundled in CI; MAFFT, ClustalO, BLAST+, pLannotate, and ViennaRNA are user-installed. |
+| **ViennaRNA Interface** | `tools/vienna_rna.py`, `ui_qt/rna_fold_dialog.py` | New (post-v1.1.0) | `RNAfold`, `RNAalifold`, `RNAcofold`, `RNAplot` (layouts `-t 0..4`, MFE/Centroid re-plot, `&` XML sanitization, arc-diagram fallback). |
+| **Remote REST Tools** | `tools/remote/*.py` | Stable | NCBI QBLAST, NCBI Entrez (including Gene -> ELink/EFetch), UCSC API, Addgene, Ensembl (new & legacy UI), UniProtKB. |
+| **Browser Connector** | `connector_server.py`, `connector_qt.py`, `connector_imports.py`, `browser-extension/` | Stable | Loopback `127.0.0.1:27182`; Windows Winsock 413 drain fix applied; Chrome `.zip` & Firefox `.xpi` built via `scripts/build_extension.py`. |
+
+---
+
+## 3. Known Drift & Active Maintenance Items
+
+1. **Version String Alignment:** `pyproject.toml` (`1.0.0`), `src/pybioedit/__init__.py` (`0.2.0`), and `browser-extension/manifest.json` (`0.2.0`) are not yet synchronized to the next release version (`1.2.0` or `1.1.1`). Align all three before tagging the next release.
+2. **Large UI Modules:** `main_window.py` (~1,617 lines), `tool_dialogs.py` (~1,431 lines), and `seq_editor_window.py` (~1,388 lines) are the largest modules; prefer extracting new dialogs/features into dedicated modules (following the `rna_fold_dialog.py` pattern) rather than growing `main_window.py` or `tool_dialogs.py`.
+3. **Unsigned Release Binaries:** Windows SmartScreen and macOS Gatekeeper warnings apply unless code-signing secrets (`WIN_CERT_BASE64`, `APPLE_CERT_BASE64`, etc.) are configured in GitHub Actions.
+
+---
+
+## 4. Session Handoff Checklist
+
+At the end of each development session:
+1. Run `python scripts/generate_module_index.py` if any module, class, or public function was added/renamed.
+2. Append a concise entry to `docs/dev/SESSION_LOG.md` (changes, root causes of bugs fixed, test count).
+3. Update `docs/dev/BEHAVIOR_SPEC.md` or `docs/dev/DECISIONS.md` if UI contracts or architectural rules changed.
+4. Update this file (`docs/dev/PROJECT_STATE.md`) if release status or priorities changed.
+
+For full instructions and a 1-page cheat sheet, see [`DOC_MAINTENANCE_GUIDE.md`](DOC_MAINTENANCE_GUIDE.md) and [`DOC_QUICK_REF.md`](DOC_QUICK_REF.md).

@@ -201,3 +201,24 @@ $env:PYTHONPATH="src"; .\.venv\Scripts\python.exe -m unittest discover -s tests 
 
 * Tests that require a live Qt6 `QApplication` automatically skip when `PySide6` is not installed, while running in full inside `.venv` with `PySide6`.
 * Always reload the unpacked extension in `chrome://extensions` after editing files under `browser-extension/`.
+* When adding a new local or remote tool plugin to `create_default_tool_registry()`, update the exact plugin ID assertions in `tests/test_phase3.py` (`test_default_registry_contains_all_local_and_remote_tools`).
+
+---
+
+## 5. Maintaining Project Documentation (`docs/dev/`)
+
+Long-term architecture, behavioral contracts, decisions, and session logs live under `docs/dev/`:
+
+* `docs/dev/PROJECT_STATE.md` — current baseline, subsystem health, and next priorities.
+* `docs/dev/MODULE_INDEX.md` — **auto-generated** AST/JS module inventory. Refresh it after adding or refactoring modules:
+  ```bash
+  python scripts/generate_module_index.py
+  python scripts/generate_module_index.py --check
+  ```
+* `docs/dev/BEHAVIOR_SPEC.md` — current vs. expected module & UI behaviors mapped to regression tests.
+* `docs/dev/DECISIONS.md` — append-only Architecture Decision Records (ADRs).
+* `docs/dev/SESSION_LOG.md` — reverse-chronological engineering log.
+* `docs/dev/RELEASE_AND_CI.md` — release checklist, packaging scripts, and GitHub Actions behavior.
+* `docs/dev/DOC_MAINTENANCE_GUIDE.md` — detailed workflow for session initialization, handoff, automations, and release sync.
+* `docs/dev/DOC_QUICK_REF.md` — 1-page quick-reference cheat sheet for daily documentation upkeep.
+
