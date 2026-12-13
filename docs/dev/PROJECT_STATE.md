@@ -24,7 +24,7 @@
 | **Alignment & Editor UI** | `ui_qt/main_window.py`, `alignment_canvas.py`, `seq_editor_window.py` | Active | Shading modes: Color, Identity, Conservation (AMAS), Dots; Zappo/Taylor AA schemes; grouped `QTreeWidget` shortcuts. |
 | **Molecular Biology UI** | `plasmid_map_window.py`, `digest_window.py`, `digest_compare_window.py`, `gel_canvas.py`, `trace_window.py` | Stable | Circular/linear maps, virtual digests, Southern blot overlays, Sanger trace peak editing. |
 | **Local CLI Tools** | `tools/aligners.py`, `local_blast.py`, `primer3_tool.py`, `plannotate_tool.py`, `vienna_rna.py` | Active | MUSCLE v5.3 bundled in CI; MAFFT, ClustalO, BLAST+, pLannotate, and ViennaRNA are user-installed. |
-| **ViennaRNA Interface** | `tools/vienna_rna.py`, `ui_qt/rna_fold_dialog.py` | New (post-v1.1.0) | `RNAfold`, `RNAalifold`, `RNAcofold`, `RNAplot` (layouts `-t 0..4`, MFE/Centroid re-plot, `&` XML sanitization, arc-diagram fallback). |
+| **ViennaRNA Interface** | `tools/vienna_rna.py`, `ui_qt/rna_fold_dialog.py` | Active | Full 4-tab parameter selection (`RnaFoldOptions.build_cli_args()`), live CLI preview, `RNAfold`/`RNAalifold`/`RNAcofold`/`RNAplot` (`-t 0..4`, MFE/Centroid re-plot, `&` XML sanitization, arc fallback). |
 | **Remote REST Tools** | `tools/remote/*.py` | Stable | NCBI QBLAST, NCBI Entrez (including Gene -> ELink/EFetch), UCSC API, Addgene, Ensembl (new & legacy UI), UniProtKB. |
 | **Browser Connector** | `connector_server.py`, `connector_qt.py`, `connector_imports.py`, `browser-extension/` | Stable | Loopback `127.0.0.1:27182`; Windows Winsock 413 drain fix applied; Chrome `.zip` & Firefox `.xpi` built via `scripts/build_extension.py`. |
 

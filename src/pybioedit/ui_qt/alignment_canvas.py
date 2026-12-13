@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRectF, Qt, Signal
+import time
+
+from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -12,7 +14,7 @@ from PySide6.QtGui import (
     QPainter,
     QPen,
 )
-from PySide6.QtWidgets import QAbstractScrollArea, QScrollBar, QStyle, QToolTip
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QLineEdit, QScrollBar, QStyle, QToolTip
 
 from ..config.preferences import UserPreferences
 from ..controllers import AlignmentController
@@ -29,6 +31,7 @@ class QtAlignmentCanvas(QAbstractScrollArea):
     status_changed = Signal(str)
     context_menu_requested = Signal(object, int)
     edit_mode_changed = Signal(str)
+    sequence_renamed = Signal(int, str)
 
     def __init__(
         self,
@@ -54,6 +57,13 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         self._resizing_splitter: bool = False
         self._dragging_block: bool = False
         self._dragging_name_row: int | None = None
+        self._last_name_click_row: int | None = None
+        self._last_name_click_ts: float = 0.0
+        self._inline_rename_row: int | None = None
+        self._inline_rename_edit: QLineEdit | None = None
+        self._inline_rename_timer = QTimer(self)
+        self._inline_rename_timer.setSingleShot(True)
+        self._inline_rename_timer.timeout.connect(self._on_inline_rename_timer)
 
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.viewport().setAutoFillBackground(False)
@@ -489,7 +499,83 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         finally:
             painter.end()
 
+
+    def _on_inline_rename_timer(self) -> None:
+        row = self._last_name_click_row
+        if row is not None and 0 <= row < len(self.controller.records):
+            self.begin_inline_rename(row)
+
+    def begin_inline_rename(self, row: int) -> bool:
+        """Open an inline QLineEdit over the sequence-name cell for `row`."""
+        self._inline_rename_timer.stop()
+        if not (0 <= row < len(self.controller.records)):
+            return False
+        self.cancel_inline_rename()
+
+        scroll_y = self.verticalScrollBar().value()
+        eff_h = max(14, int(self.cell_h))
+        y0 = int(self.header_h + (row - scroll_y) * eff_h)
+        if y0 < self.header_h or y0 + eff_h > self.viewport().height():
+            self.verticalScrollBar().setValue(max(0, row))
+            scroll_y = self.verticalScrollBar().value()
+            y0 = int(self.header_h + (row - scroll_y) * eff_h)
+
+        rec = self.controller.records[row]
+        edit = QLineEdit(rec.name, self.viewport())
+        edit.setGeometry(2, y0 + 1, max(40, int(self.name_col_w) - 4), max(16, eff_h - 2))
+        edit.selectAll()
+        edit.returnPressed.connect(self.commit_inline_rename)
+        edit.editingFinished.connect(self.commit_inline_rename)
+        edit.installEventFilter(self)
+        edit.show()
+        edit.setFocus(Qt.FocusReason.MouseFocusReason)
+
+        self._inline_rename_row = row
+        self._inline_rename_edit = edit
+        return True
+
+    def commit_inline_rename(self) -> None:
+        edit = self._inline_rename_edit
+        row = self._inline_rename_row
+        if edit is None or row is None:
+            return
+        self._inline_rename_edit = None
+        self._inline_rename_row = None
+        new_name = edit.text().strip()
+        edit.deleteLater()
+        if 0 <= row < len(self.controller.records) and new_name:
+            rec = self.controller.records[row]
+            if new_name != rec.name:
+                self.controller.push_undo()
+                rec.name = new_name
+                self.sequence_renamed.emit(row, new_name)
+                self.status_changed.emit(f"Renamed sequence to: {new_name}")
+        self.viewport().update()
+        self.setFocus()
+
+    def cancel_inline_rename(self) -> None:
+        self._inline_rename_timer.stop()
+        edit = self._inline_rename_edit
+        self._inline_rename_edit = None
+        self._inline_rename_row = None
+        if edit is not None:
+            edit.deleteLater()
+            self.viewport().update()
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self._inline_rename_edit and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                self.cancel_inline_rename()
+                self.setFocus()
+                return True
+        return super().eventFilter(obj, event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        self._inline_rename_timer.stop()
+        super().mouseDoubleClickEvent(event)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        self.commit_inline_rename()
         pos = event.position()
         if abs(pos.x() - self.name_col_w) <= 5.0 and event.button() == Qt.MouseButton.LeftButton:
             self._resizing_splitter = True
@@ -530,8 +616,21 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                 lo, hi = min(anchor, row), max(anchor, row)
                 self.controller.selected_rows = set(range(lo, hi + 1))
             else:
+                was_already_selected = (
+                    self.controller.selected_rows == {row}
+                    and self._last_name_click_row == row
+                )
+                now_ts = time.monotonic()
+                dbl_ms = max(250, QApplication.doubleClickInterval())
+                elapsed_ms = (now_ts - self._last_name_click_ts) * 1000.0
                 self.controller.selected_rows = {row}
                 self._dragging_name_row = row
+                self._last_name_click_row = row
+                self._last_name_click_ts = now_ts
+                if was_already_selected and dbl_ms <= elapsed_ms <= 2500.0:
+                    self._inline_rename_timer.start(dbl_ms)
+                else:
+                    self._inline_rename_timer.stop()
             self.status_changed.emit(f"Selected: {self.controller.records[row].name}")
         else:
             if mods & Qt.KeyboardModifier.ShiftModifier:

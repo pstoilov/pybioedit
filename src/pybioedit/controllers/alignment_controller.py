@@ -25,6 +25,7 @@ class AlignmentController:
         self.block_selection: tuple[int, int, int, int] | None = None
         self.block_drag_anchor: tuple[int, int] | None = None
         self.reference_row: int | None = None
+        self.is_dirty: bool = False
 
     @property
     def max_cols(self) -> int:
@@ -36,6 +37,7 @@ class AlignmentController:
         if len(self.undo_stack) > self.max_history:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
+        self.is_dirty = True
 
     def _apply_snapshot(self, snapshot: list[SequenceRecord]) -> None:
         self.records = [r.clone() for r in snapshot]
@@ -55,6 +57,7 @@ class AlignmentController:
         if len(self.redo_stack) > self.max_history:
             self.redo_stack.pop(0)
         self._apply_snapshot(self.undo_stack.pop())
+        self.is_dirty = True
         return True
 
     def redo(self) -> bool:
@@ -64,7 +67,14 @@ class AlignmentController:
         if len(self.undo_stack) > self.max_history:
             self.undo_stack.pop(0)
         self._apply_snapshot(self.redo_stack.pop())
+        self.is_dirty = True
         return True
+
+    def mark_clean(self) -> None:
+        self.is_dirty = False
+
+    def mark_dirty(self) -> None:
+        self.is_dirty = True
 
     def select_all_sequences(self) -> None:
         if self.records:

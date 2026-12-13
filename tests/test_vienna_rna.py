@@ -21,6 +21,7 @@ from pybioedit.tools.vienna_rna import (
     find_viennarna_executable,
     parse_dot_bracket_pairs,
     RNAPLOT_LAYOUTS,
+    RnaFoldOptions,
     parse_rnafold_stdout,
     plot_rna_structure,
     run_rnaplot_svg,
@@ -281,6 +282,85 @@ class TestViennaRnaIntegration(unittest.TestCase):
 
         self.assertEqual(err, "")
         self.assertIn("<line", svg)
+
+    def test_rna_fold_options_build_cli_args_across_all_modes(self) -> None:
+        # 1. RNAfold with full thermo, MEA, salt, constraint, and extra args
+        opts_fold = RnaFoldOptions(
+            mode="fold",
+            temperature=25.0,
+            circular=True,
+            salt=0.5,
+            dangle=3,
+            no_lonely_pairs=True,
+            no_gu=True,
+            no_closing_gu=True,
+            no_tetra=True,
+            gquad=True,
+            max_bp_span=150,
+            param_file="/tmp/rna_turner2004.par",
+            mea=True,
+            mea_gamma=2.5,
+            beta_scale=1.2,
+            constraint="(((...)))",
+            enforce_constraint=True,
+            extra_args="--noconv",
+        )
+        cmd_fold = opts_fold.build_cli_args("RNAfold")
+        for flag in (
+            "--noPS", "-T", "25.00", "-d", "3", "--salt", "0.5", "--circ",
+            "--noLP", "--noGU", "--noClosingGU", "--noTetra", "-g",
+            "--maxBPspan", "150", "-P", "/tmp/rna_turner2004.par",
+            "-p", "--MEA=2.5", "--betaScale", "1.2", "-C", "--enforceConstraint", "--noconv",
+        ):
+            self.assertIn(flag, cmd_fold)
+
+        # 2. RNAalifold includes covariance flags and omits fold-only -g
+        opts_ali = RnaFoldOptions(
+            mode="alifold",
+            gquad=True,
+            alifold_cfactor=1.5,
+            alifold_nfactor=0.8,
+            alifold_ribosum=True,
+            alifold_old=True,
+        )
+        cmd_ali = opts_ali.build_cli_args("RNAalifold")
+        self.assertNotIn("-g", cmd_ali)
+        for flag in ("--cfactor", "1.5", "--nfactor", "0.8", "--ribosum_scoring", "--old"):
+            self.assertIn(flag, cmd_ali)
+
+        # 3. RNAcofold includes -a and -c (and implies -p)
+        opts_co = RnaFoldOptions(
+            mode="cofold",
+            cofold_all_pf=True,
+            cofold_concentrations=True,
+        )
+        cmd_co = opts_co.build_cli_args("RNAcofold")
+        for flag in ("-p", "-a", "-c"):
+            self.assertIn(flag, cmd_co)
+
+        # Round-trip to_params / from_params
+        rt = RnaFoldOptions.from_params(opts_fold.to_params())
+        self.assertEqual(rt.build_cli_args("RNAfold"), cmd_fold)
+
+    def test_tool_run_passes_constraint_line_on_stdin(self) -> None:
+        rec = SequenceRecord.from_str("Hairpin1", "GGGAAACCC")
+        opts = RnaFoldOptions(mode="fold", constraint="(((...)))", enforce_constraint=True)
+        params = {
+            **opts.to_params(),
+            "executable_override": "/fake/RNAfold",
+            "rnaplot_override": "",
+        }
+        seen_stdin: list[str] = []
+
+        def fake_subproc(cmd, cwd=None, stdin_text=None, cancel_event=None, timeout_sec=60.0):
+            seen_stdin.append(stdin_text or "")
+            return 0, SAMPLE_RNAFOLD_PF_OUT, ""
+
+        with patch("pybioedit.tools.vienna_rna.run_cancellable_subprocess", side_effect=fake_subproc):
+            res = ViennaRnaTool().run(ToolJobSpec(tool_id="viennarna", records=[rec], params=params))
+
+        self.assertTrue(res.success)
+        self.assertIn("(((...)))", seen_stdin[0])
 
 if __name__ == "__main__":
     unittest.main()

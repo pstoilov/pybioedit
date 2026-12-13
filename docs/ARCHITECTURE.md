@@ -42,7 +42,7 @@ This document describes PyBioEdit's modular architecture, data flow, external li
 | `src/pybioedit/__main__.py` | Application entry point; initializes Qt6 `QApplication` and `MainWindow`. |
 | `src/pybioedit/models/` | Core domain dataclasses (`SequenceRecord`, `SequenceAnnotation`, `RestrictionSite`, `ChromatogramData`, `DigestResult`, `GelLane`, `AssembledContig`). Pure Python—no Qt dependencies. |
 | `src/pybioedit/controllers/` | Stateful editing, undo/redo, selection, and trace operations decoupled from Qt widgets. |
-| `src/pybioedit/io/` | Multi-format readers/writers (`alignment_io.py`, `registry.py`, `trace_io.py`, `sequence_export.py`, `plasmid_export.py`, `gel_export.py`). Includes shared `resolve_genbank_feature_metadata()`. |
+| `src/pybioedit/io/` | Multi-format readers/writers (`alignment_io.py`, `alignment_export.py`, `registry.py`, `trace_io.py`, `sequence_export.py`, `plasmid_export.py`, `gel_export.py`). Includes shared `resolve_genbank_feature_metadata()`. |
 | `src/pybioedit/tools/` | Plugin framework (`BaseToolPlugin`, `BaseLocalTool`, `ToolJobSpec`, `ToolJobResult`, `ToolRegistry`) and local CLI wrappers (`aligners.py`, `local_blast.py`, `primer3_tool.py`, `contig_assembler.py`, `plannotate_tool.py`, `vienna_rna.py`). |
 | `src/pybioedit/tools/remote/` | Remote REST API clients (`ncbi_blast.py`, `ncbi_entrez.py`, `ucsc_api.py`, `addgene.py`, `ensembl.py`, `uniprot.py`) built on shared `http_client.py` and `ssl_context.py`. |
 | `src/pybioedit/connector_server.py` | Threaded stdlib HTTP loopback server (`127.0.0.1:27182`) with `Host`, `Origin`, header, and payload-size enforcement. |

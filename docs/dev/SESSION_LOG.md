@@ -16,6 +16,31 @@ Reverse-chronological engineering log capturing major changes, bug root causes, 
 
 ---
 
+## 2026-12-12 — Patch 3: Complete ViennaRNA Parameter Selection (4-Tab UI & CLI Builder)
+* **Goal:** Expose full parameter selection for `RNAfold`, `RNAalifold`, and `RNAcofold` in a clean, grouped 4-tab interface with live command preview.
+* **Changes / Patches:**
+  * Expanded `RnaFoldOptions` in `src/pybioedit/tools/vienna_rna.py` with `from_params()`, `to_params()`, and `build_cli_args()` covering temperature, salt (`--salt`/`--saltDP`), dangle, `--noLP`, `--noGU`, `--noClosingGU`, `--noTetra`, `-g`, `--maxBPspan`, `-P`, `RNAalifold` covariance (`--cfactor`, `--nfactor`, `--ribosum_scoring`, `--old`), `-p`, `--MEA`/`--gamma`, `--betaScale`, `RNAcofold` (`-a`, `-c`), structure constraints (`-C`/`--enforceConstraint`), and custom extra CLI flags.
+  * Refactored `QtViennaRnaDialog` left panel into 4 tabs (**General**, **Thermo**, **Algo / Plot**, **Advanced**) with mode-aware enabling, **Reset Defaults**, and live command preview.
+  * Extended `tests/test_vienna_rna.py` and updated `docs/dev/BEHAVIOR_SPEC.md`, `docs/dev/PROJECT_STATE.md`, `docs/dev/MODULE_INDEX.md`, `docs/USER_MANUAL.md`, and `CHANGELOG.md`.
+
+## 2026-12-12 — Patch 2: Multiple Alignment Graphics Export (SVG/PDF/PNG)
+* **Goal:** Add publication-grade paginated multiple alignment graphics export with 10-residue blocks, alignment ruler, per-sequence ungapped start/end positions, and Color/Identity/Conservation/Dots shading.
+* **Changes / Patches:**
+  * Added pure-Python `src/pybioedit/io/alignment_export.py` (`AlignmentGraphicOptions`, `compute_line_ungapped_bounds`, `render_alignment_graphic_svg_pages`, `export_alignment_graphic_svg`).
+  * Added `src/pybioedit/ui_qt/alignment_print_window.py` (`QtAlignmentPrintExportWindow`) with live paginated SVG preview and SVG/PDF/PNG export, wired to **File -> Export Alignment Graphic (SVG/PDF/PNG)...** and `file.export_alignment_graphic`.
+  * Added `tests/test_patch2_alignment_export.py` and updated `docs/ARCHITECTURE.md`, `docs/USER_MANUAL.md`, `docs/dev/BEHAVIOR_SPEC.md`, `docs/dev/MODULE_INDEX.md`, and `CHANGELOG.md`.
+
+## 2026-12-12 — Patch 1: Inline Rename, Unsaved Close Prompt, Reading-Frame Contrast Fix & Retire BLAST/UCSC UI
+* **Goal:** Fix inline sequence renaming, unsaved-changes window close confirmation, and missing reading-frame amino acids; retire standalone Online BLAST and UCSC menu/toolbar interfaces (ADR-008).
+* **Changes / Patches:**
+  * Added inline `QLineEdit` renaming in `alignment_canvas.py` (slow click on selected name + **Rename Sequence...** menu/context action).
+  * Added `is_dirty` / `mark_clean()` to `AlignmentController` and `SequenceEditorController`, `*` dirty title indicator, and Save/Ignore/Cancel `closeEvent` prompts on `QtMainWindow` and `QtSequenceEditorWindow`.
+  * Added `_choose_contrast_aa_hex()` in `seq_editor_window.py` so reading-frame amino acids never render white-on-white in light themes.
+  * Retired standalone NCBI Online BLAST and UCSC Genome Browser menu/toolbar/keybinding entries while preserving browser-connector import backends and viewers.
+  * Updated `docs/dev/BEHAVIOR_SPEC.md`, `docs/dev/DECISIONS.md` (`ADR-008`), `docs/dev/MODULE_INDEX.md`, `docs/USER_MANUAL.md`, and `CHANGELOG.md`.
+* **Bugs & Root Causes:**
+  * **Missing reading-frame amino acids:** `aa_fg_pens` used raw `fg` colors from `aa_palette` without background boxes, causing residues whose ClustalX palette uses `#ffffff` text on a dark cell background to render white-on-white on the light canvas.
+
 ## 2026-12-11 — Dev Documentation Suite & Module Index Generator
 * **Goal:** Establish a durable, low-drift maintenance documentation system (`docs/dev/` + `CHANGELOG.md` + AST module index generator) to keep architecture, behaviors, decisions, and session history cohesive over long timelines.
 * **Changes / Patches:**

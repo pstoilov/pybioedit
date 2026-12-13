@@ -70,6 +70,33 @@ def _pack_line_annotations(
     return placed
 
 
+def _hex_luminance(hex_color: str) -> float:
+    s = (hex_color or "").strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(c * 2 for c in s)
+    if len(s) != 6:
+        return 0.5
+    try:
+        r = int(s[0:2], 16) / 255.0
+        g = int(s[2:4], 16) / 255.0
+        b = int(s[4:6], 16) / 255.0
+    except ValueError:
+        return 0.5
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _choose_contrast_aa_hex(bg_hex: str, fg_hex: str, canvas_bg_hex: str) -> str:
+    """Choose a readable amino-acid text color against `canvas_bg_hex` for reading-frame rows."""
+    canvas_lum = _hex_luminance(canvas_bg_hex)
+    fg_lum = _hex_luminance(fg_hex)
+    bg_lum = _hex_luminance(bg_hex)
+    if abs(fg_lum - canvas_lum) >= 0.35:
+        return fg_hex
+    if abs(bg_lum - canvas_lum) >= 0.30:
+        return bg_hex
+    return "#1b2631" if canvas_lum >= 0.5 else "#f5f5f5"
+
+
 class _QtSeqEditorCanvas(QAbstractScrollArea):
     """Wrapped chunk-of-10 sequence & stacked-annotation canvas with numbered ruler and drag selection."""
 
@@ -287,8 +314,10 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
             self._line_rects = []
             self._ann_hit_rects = []
             ann_id_map = {id(a): idx for idx, a in enumerate(self.controller.record.annotations)}
+            canvas_bg_hex = ui_theme["canvas_bg"]
             aa_fg_pens: dict[str, QPen] = {
-                k.upper(): QPen(QColor(fg)) for k, (_bg, fg) in aa_palette.items()
+                k.upper(): QPen(QColor(_choose_contrast_aa_hex(_bg, fg, canvas_bg_hex)))
+                for k, (_bg, fg) in aa_palette.items()
             }
             stop_pen = QPen(QColor("#ff5252" if ui_theme["canvas_bg"].lower().startswith("#1") else "#c62828"))
             trans_font = QFont(self.preferences.font_family or "Courier New", max(7, self.font_size - 2), QFont.Weight.Bold)
@@ -1385,4 +1414,28 @@ class QtSequenceEditorWindow(QMainWindow):
     def apply_and_close(self) -> None:
         if self._on_apply is not None:
             self._on_apply(self.controller.record.clone())
+        self.controller.mark_clean()
         self.close()
+
+    def closeEvent(self, event) -> None:
+        if getattr(self.controller, "is_dirty", False):
+            reply = QMessageBox.warning(
+                self,
+                "Unsaved Changes",
+                f"Sequence '{self.controller.record.name}' has unsaved changes. Save before closing?",
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Ignore
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save,
+            )
+            if reply == QMessageBox.StandardButton.Save:
+                if self._on_apply is not None:
+                    self._on_apply(self.controller.record.clone())
+                self.controller.mark_clean()
+                event.accept()
+            elif reply == QMessageBox.StandardButton.Ignore:
+                event.accept()
+            else:
+                event.ignore()
+            return
+        super().closeEvent(event)

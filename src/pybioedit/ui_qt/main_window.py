@@ -175,6 +175,7 @@ class QtMainWindow(QMainWindow):
         self.setCentralWidget(self.canvas)
         self.canvas.status_changed.connect(self.statusBar().showMessage)
         self.canvas.context_menu_requested.connect(self._show_sequence_context_menu)
+        self.canvas.sequence_renamed.connect(self._on_sequence_renamed)
         self.canvas.edit_mode_changed.connect(self._sync_edit_mode_combo)
 
         self._actions: dict[str, QAction] = {}
@@ -253,8 +254,6 @@ class QtMainWindow(QMainWindow):
         self._make_action("seq.map", "Plasmid / Feature Map...", self.open_plasmid_map, "seq.plasmid_map")
         self._make_action("seq.primers", "Design PCR Primers (Primer3)...", self.open_primer3_dialog, "tool.primer3")
         self._make_action("tool.trace", "Open Sanger Trace (.ab1/.scf)...", self.open_trace_file, "tool.trace")
-        self._make_action("tool.blast", "NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"), "tool.ncbi_blast")
-        self._make_action("tool.ucsc", "UCSC Genome Browser...", lambda: self.run_tool_dialog("ucsc_api", "UCSC Genome Browser"), "tool.ucsc")
         self._make_action("tool.contig", "Contig Assembly (OLC)...", self.open_contig_assembler, "tool.contig")
         self._make_action("view.zoom_in", "Zoom In", lambda: self.canvas.zoom(2), "view.zoom_in")
         self._make_action("view.zoom_out", "Zoom Out", lambda: self.canvas.zoom(-2), "view.zoom_out")
@@ -273,6 +272,7 @@ class QtMainWindow(QMainWindow):
         self._add_menu_action(file_m, "Save As...", self.save_file_as, "file.save_as")
         file_m.addAction(self._actions["file.export"])
         self._add_menu_action(file_m, "Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export, "file.export_graphic")
+        self._add_menu_action(file_m, "Export Alignment Graphic (SVG/PDF/PNG)...", self.open_alignment_print_export, "file.export_alignment_graphic")
         file_m.addSeparator()
         self._add_menu_action(file_m, "Close Window", self.close, "file.close_window")
 
@@ -337,8 +337,6 @@ class QtMainWindow(QMainWindow):
         tools_m.addSeparator()
         self._add_menu_action(tools_m, "Local BLAST+ Search (User-Installed)...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"), "tool.local_blast")
         tools_m.addAction(self._actions["seq.primers"])
-        tools_m.addAction(self._actions["tool.blast"])
-        tools_m.addAction(self._actions["tool.ucsc"])
         tools_m.addSeparator()
         tools_m.addAction(self._actions["tool.contig"])
         tools_m.addSeparator()
@@ -374,8 +372,6 @@ class QtMainWindow(QMainWindow):
             "seq.map",
             "seq.primers",
             "tool.trace",
-            "tool.blast",
-            "tool.ucsc",
             "tool.contig",
             None,
             "view.zoom_in",
@@ -442,7 +438,12 @@ class QtMainWindow(QMainWindow):
 
     def _update_title(self) -> None:
         name = os.path.basename(self.current_file) if self.current_file else "Untitled"
-        self.setWindowTitle(f"PyBioEdit (Qt) — {name}")
+        dirty = " *" if getattr(self.controller, "is_dirty", False) else ""
+        self.setWindowTitle(f"PyBioEdit (Qt) — {name}{dirty}")
+
+    def _on_sequence_renamed(self, _row: int, new_name: str) -> None:
+        self._update_title()
+        self.statusBar().showMessage(f"Renamed sequence to: {new_name}")
 
     def refresh_icons(self) -> None:
         for key, act in self._actions.items():
@@ -457,6 +458,31 @@ class QtMainWindow(QMainWindow):
     def _refresh_canvas(self) -> None:
         self.canvas._sync_scrollbars()
         self.canvas.viewport().update()
+        self._update_title()
+
+    def closeEvent(self, event) -> None:
+        if getattr(self.controller, "is_dirty", False):
+            doc_name = os.path.basename(self.current_file) if self.current_file else "Untitled"
+            reply = QMessageBox.warning(
+                self,
+                "Unsaved Changes",
+                f"'{doc_name}' has unsaved changes. Save before closing?",
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Ignore
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save,
+            )
+            if reply == QMessageBox.StandardButton.Save:
+                if self.save_file():
+                    event.accept()
+                else:
+                    event.ignore()
+            elif reply == QMessageBox.StandardButton.Ignore:
+                event.accept()
+            else:
+                event.ignore()
+            return
+        super().closeEvent(event)
 
     def _target_rows(self) -> list[int]:
         if self.controller.selected_rows:
@@ -499,7 +525,6 @@ class QtMainWindow(QMainWindow):
         menu.addAction("Design PCR Primers (Primer3)...", self.open_primer3_dialog)
         menu.addAction("RNA Secondary Structure (ViennaRNA)...", self.open_viennarna_dialog)
         menu.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
-        menu.addAction("NCBI Online BLAST...", lambda: self.run_tool_dialog("ncbi_blast", "NCBI Online BLAST"))
         menu.exec(global_pos)
 
     # --- File actions ---
@@ -516,7 +541,7 @@ class QtMainWindow(QMainWindow):
             "Sequence Files (*.fa *.fasta *.fas *.aln *.gb *.gbk *.embl *.dna *.fastq *.sto *.nex);;All Files (*)",
         )
         if not path:
-            return
+            return False
         try:
             recs = read_sequence_file(path)
         except Exception as exc:
@@ -629,21 +654,23 @@ class QtMainWindow(QMainWindow):
                 return reply == QMessageBox.StandardButton.Yes
         return True
 
-    def save_file(self) -> None:
+    def save_file(self) -> bool:
         if not self.current_file:
-            self.save_file_as()
-            return
+            return self.save_file_as()
         if not self._confirm_save_path(self.current_file):
             self.statusBar().showMessage("Save cancelled — use Save As to choose GenBank (.gb)")
-            return
+            return False
         try:
             write_sequence_file(self.current_file, self.controller.records)
+            self.controller.mark_clean()
             self._update_title()
             self.statusBar().showMessage(f"Saved to {os.path.basename(self.current_file)}")
+            return True
         except Exception as exc:
             QMessageBox.critical(self, "Save Error", str(exc))
+            return False
 
-    def save_file_as(self) -> None:
+    def save_file_as(self) -> bool:
         default_path, filters, sel_filter = self.build_save_as_defaults(
             self.current_file, self.controller.records
         )
@@ -669,14 +696,17 @@ class QtMainWindow(QMainWindow):
                 path = f"{path}{ext}"
         if not self._confirm_save_path(path):
             self.statusBar().showMessage("Save cancelled")
-            return
+            return False
         self.current_file = path
         try:
             write_sequence_file(self.current_file, self.controller.records)
+            self.controller.mark_clean()
             self._update_title()
             self.statusBar().showMessage(f"Saved to {os.path.basename(self.current_file)}")
+            return True
         except Exception as exc:
             QMessageBox.critical(self, "Save Error", str(exc))
+            return False
 
     def export_alignment_svg(self) -> None:
         if not self.controller.records:
@@ -890,12 +920,7 @@ class QtMainWindow(QMainWindow):
         rows = self._target_rows()
         if not rows:
             return
-        rec = self.controller.records[rows[0]]
-        name, ok = QInputDialog.getText(self, "Rename Sequence", "New sequence name:", text=rec.name)
-        if ok and name.strip():
-            self.controller.push_undo()
-            rec.name = name.strip()
-            self.canvas.viewport().update()
+        self.canvas.begin_inline_rename(rows[0])
 
     def delete_selected_sequences(self) -> None:
         removed = self.controller.delete_selected_sequences()
@@ -1191,6 +1216,23 @@ class QtMainWindow(QMainWindow):
         worker.finished_ok.connect(_done)
         worker.failed.connect(lambda msg: QMessageBox.critical(self, f"{tool_name} Error", msg))
         worker.start()
+
+    def open_alignment_print_export(self) -> None:
+        if not self.controller.records:
+            return
+        from .alignment_print_window import QtAlignmentPrintExportWindow
+
+        dlg = QtAlignmentPrintExportWindow(
+            records=self.controller.records,
+            seq_type=self.canvas.seq_type,
+            shade_mode=self.canvas.shade_mode,
+            consensus_threshold=self.canvas.consensus_threshold,
+            reference_row=self.controller.reference_row,
+            preferences=self.preferences,
+            parent=self,
+        )
+        dlg.show()
+        self._child_windows.append(dlg)
 
     def open_sequence_print_export(self) -> None:
         if not self.controller.records:

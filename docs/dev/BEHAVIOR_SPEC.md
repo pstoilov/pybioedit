@@ -13,17 +13,20 @@ This document defines the **current and expected behaviors**, invariants, and ed
   * **AA Color Schemes:** Includes ClustalX/Chemical, Dark Mode ClustalX, Zappo, and Taylor.
   * **Degap Action:** Removes gap characters (`-`, `.`) from selected sequences as a single undoable operation; no-op if no gaps exist.
   * **Multi-Window:** **File -> Open in New Window...** opens an independent `QtMainWindow` instance without replacing the current alignment.
-  * **Undo/Redo:** All destructive sequence or annotation edits must call `controller.push_undo()` before mutating records.
+  * **Inline Sequence Rename:** Slow double-click on a selected sequence name in the name gutter, or choosing **Rename Sequence...** from the context/Edit menu, opens an inline `QLineEdit` directly over the name cell (`Enter` commits with undo; `Esc` cancels; fast double-click still opens the Sequence Editor).
+  * **Unsaved Changes Prompt:** Closing a `QtMainWindow` or `QtSequenceEditorWindow` with `controller.is_dirty == True` prompts **Save**, **Ignore**, or **Cancel**.
+  * **Undo/Redo:** All destructive sequence or annotation edits must call `controller.push_undo()` before mutating records (which marks `is_dirty = True`).
 * **Known Caveats:**
   * Very large alignments (>500 rows x >20k cols) rely on viewport culling in `alignment_canvas.py`; avoid per-cell Python allocations inside `paintEvent`.
-* **Regression Tests:** `tests/test_ui_patch_a.py`, `tests/test_ui_patch_b.py`, `tests/test_phase6_alignment_controller.py`, `tests/test_phase6_qt_consensus_ref_v88.py`, `tests/test_phase6_qt_theme_and_cursor_v85.py`.
+  * **Alignment Graphics Export (`io/alignment_export.py`, `ui_qt/alignment_print_window.py`):** Exports paginated vector SVG, PDF, and PNG figures of multiple alignments with Color/Identity/Conservation shading or Dot masking, 10-residue blocks, top alignment position ruler, and per-sequence ungapped start/end coordinates on every line.
+* **Regression Tests:** `tests/test_patch2_alignment_export.py`, `tests/test_ui_patch_a.py`, `tests/test_ui_patch_b.py`, `tests/test_phase6_alignment_controller.py`, `tests/test_phase6_qt_consensus_ref_v88.py`, `tests/test_phase6_qt_theme_and_cursor_v85.py`.
 
 ---
 
 ## 2. Sequence Editor, Plasmid Map, Digest/Gel & Trace Windows
 
 * **Sequence Editor (`ui_qt/seq_editor_window.py`, `controllers/seq_editor_controller.py`):**
-  * Non-modal single-sequence editor with live feature tracks, 3/6-frame translation arrows, restriction cut overlays, and find/replace.
+  * Non-modal single-sequence editor with live feature tracks, 3/6-frame translation rows (contrast-checked against `canvas_bg` via `_choose_contrast_aa_hex()` so no residues render white-on-white), restriction cut overlays, find/replace, and unsaved-changes close prompt.
 * **Plasmid / Feature Map (`ui_qt/plasmid_map_window.py`, `models/map_layout.py`, `io/plasmid_export.py`):**
   * Automatically adapts between circular and linear layout based on `SequenceRecord.topology`; exports vector SVG/PDF/PNG.
 * **Restriction Digest & Virtual Gel (`ui_qt/digest_window.py`, `digest_compare_window.py`, `gel_canvas.py`, `models/restriction.py`, `models/gel.py`):**
@@ -42,11 +45,12 @@ This document defines the **current and expected behaviors**, invariants, and ed
   * Tool dialogs run jobs in background `QThread` workers so the Qt UI remains responsive and cancellable.
 * **ViennaRNA (`tools/vienna_rna.py`, `ui_qt/rna_fold_dialog.py`):**
   * **Binary Discovery:** Checks `preferences.tool_paths["viennarna"]` (accepting either the ViennaRNA install/`bin` folder or any ViennaRNA executable and resolving sibling binaries automatically), then `pybioedit/bin`, `PATH`, and OS defaults (including `C:\Program Files (x86)\ViennaRNA Package` and `C:\Program Files\ViennaRNA Package` on Windows).
-  * **Modes:** `RNAfold` (single sequence, auto-syncing `--circ` with `record.topology`), `RNAalifold` (alignment consensus via ClustalW temp file), and `RNAcofold` (2-sequence dimer joined with `&`).
+  * **Modes & Parameters:** `RNAfold`, `RNAalifold`, and `RNAcofold` configured via `RnaFoldOptions.build_cli_args()` and a 4-tab parameter panel (**General**, **Thermo**, **Algo / Plot**, **Advanced**) with mode-aware control enabling, **Reset Defaults**, and a live CLI command preview.
   * **2D Plotting (`RNAplot`):** Invokes `RNAplot` with layout `-t <0..4>` (`0` Simple Radial, `1` Naview, `2` Circular, `3` RNAturtle, `4` RNApuffer) and format flag fallback (`--output-format=svg` -> `-f svg` -> `-o svg`).
   * **SVG Sanitization & Fallback:** `sanitize_rnaplot_svg()` escapes bare `&` (common in `RNAcofold` SVGs) and validates XML via `ElementTree`. If `&`-containing input still fails, `run_rnaplot_svg()` retries with `&` stripped. If `RNAplot` or `QtSvg` is unavailable, `_StructurePreviewWidget` renders a native `QPainter` base-pair arc diagram with the exact diagnostic reason.
   * **Re-plot & Annotations:** Users can switch between `MFE` and `Centroid` structures and re-plot in a background `_RnaPlotWorker` without re-folding, export SVG/PNG, or add predicted stems as `SequenceAnnotation`s (5' `+` arm and 3' `-` arm).
 * **Remote REST Clients (`tools/remote/`):**
+  * Standalone **NCBI Online BLAST** and **UCSC Genome Browser** menu/toolbar dialogs are retired (ADR-008); both backends remain active for the **Browser Connector** extension.
   * Share `http_client.py` and `ssl_context.py` (with `verify_ssl=True` default and Windows cert-store fallback).
   * NCBI Gene imports resolve Gene IDs via ELink/EFetch into RefSeq/GenBank nucleotide records.
   * UCSC imports filter continuous per-base tracks (`phastCons*`, `phyloP*`, `multiz*`, `.bigWig`, `.wig`, `bedGraph`) and support per-track score range filtering and UCSC/Uniform color modes.

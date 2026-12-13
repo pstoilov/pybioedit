@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -41,17 +42,182 @@ RNAPLOT_LAYOUTS: tuple[tuple[int, str], ...] = (
 
 @dataclass
 class RnaFoldOptions:
-    """User-configurable parameters for ViennaRNA folding runs."""
+    """User-configurable parameters for ViennaRNA folding runs (RNAfold, RNAalifold, RNAcofold)."""
 
+    # General & Input
     mode: str = "fold"  # "fold" | "alifold" | "cofold"
     temperature: float = 37.0
     circular: bool = False
-    partition_function: bool = False
-    no_lonely_pairs: bool = False
-    gquad: bool = False
+    salt: float = 1.021  # Na+ molar concentration (--salt)
+    salt_dp: float | None = None  # optional --saltDP
+
+    # Thermodynamics & Model
     dangle: int = 2
+    no_lonely_pairs: bool = False
+    no_gu: bool = False
+    no_closing_gu: bool = False
+    no_tetra: bool = False
+    gquad: bool = False
+    max_bp_span: int = -1  # -1 = unlimited (--maxBPspan)
+    param_file: str = ""  # -P <file>
+    alifold_cfactor: float = 1.0  # --cfactor
+    alifold_nfactor: float = 1.0  # --nfactor
+    alifold_ribosum: bool = False  # --ribosum_scoring
+    alifold_old: bool = False  # --old
+
+    # Algorithms & Output
+    partition_function: bool = False
+    mea: bool = False  # --MEA (implies -p)
+    mea_gamma: float = 1.0  # --gamma
+    beta_scale: float = 1.0  # --betaScale
+    cofold_all_pf: bool = False  # -a (RNAcofold)
+    cofold_concentrations: bool = False  # -c (RNAcofold)
     generate_svg: bool = True
     layout_type: int = 1
+
+    # Constraints & Advanced
+    constraint: str = ""  # dot-bracket constraint string (-C)
+    enforce_constraint: bool = False  # --enforceConstraint
+    extra_args: str = ""  # user-supplied additional CLI flags
+
+    @classmethod
+    def from_params(cls, params: dict) -> "RnaFoldOptions":
+        """Construct an `RnaFoldOptions` instance from a `ToolJobSpec.params` mapping."""
+        salt_dp_raw = params.get("salt_dp")
+        salt_dp_val = float(salt_dp_raw) if salt_dp_raw not in (None, "", 0, 0.0) else None
+        return cls(
+            mode=str(params.get("mode") or "fold").strip().lower(),
+            temperature=float(params.get("temperature", 37.0)),
+            circular=bool(params.get("circular", False)),
+            salt=float(params.get("salt", 1.021)),
+            salt_dp=salt_dp_val,
+            dangle=int(params.get("dangle", 2)),
+            no_lonely_pairs=bool(params.get("no_lonely_pairs", False)),
+            no_gu=bool(params.get("no_gu", False)),
+            no_closing_gu=bool(params.get("no_closing_gu", False)),
+            no_tetra=bool(params.get("no_tetra", False)),
+            gquad=bool(params.get("gquad", False)),
+            max_bp_span=int(params.get("max_bp_span", -1)),
+            param_file=str(params.get("param_file") or "").strip(),
+            alifold_cfactor=float(params.get("alifold_cfactor", 1.0)),
+            alifold_nfactor=float(params.get("alifold_nfactor", 1.0)),
+            alifold_ribosum=bool(params.get("alifold_ribosum", False)),
+            alifold_old=bool(params.get("alifold_old", False)),
+            partition_function=bool(params.get("partition_function", False)),
+            mea=bool(params.get("mea", False)),
+            mea_gamma=float(params.get("mea_gamma", 1.0)),
+            beta_scale=float(params.get("beta_scale", 1.0)),
+            cofold_all_pf=bool(params.get("cofold_all_pf", False)),
+            cofold_concentrations=bool(params.get("cofold_concentrations", False)),
+            generate_svg=bool(params.get("generate_svg", True)),
+            layout_type=max(0, min(4, int(params.get("layout_type", 1)))),
+            constraint=str(params.get("constraint") or "").strip(),
+            enforce_constraint=bool(params.get("enforce_constraint", False)),
+            extra_args=str(params.get("extra_args") or "").strip(),
+        )
+
+    def to_params(self) -> dict:
+        """Serialize options into a `ToolJobSpec.params` dictionary."""
+        return {
+            "mode": self.mode,
+            "temperature": self.temperature,
+            "circular": self.circular,
+            "salt": self.salt,
+            "salt_dp": self.salt_dp,
+            "dangle": self.dangle,
+            "no_lonely_pairs": self.no_lonely_pairs,
+            "no_gu": self.no_gu,
+            "no_closing_gu": self.no_closing_gu,
+            "no_tetra": self.no_tetra,
+            "gquad": self.gquad,
+            "max_bp_span": self.max_bp_span,
+            "param_file": self.param_file,
+            "alifold_cfactor": self.alifold_cfactor,
+            "alifold_nfactor": self.alifold_nfactor,
+            "alifold_ribosum": self.alifold_ribosum,
+            "alifold_old": self.alifold_old,
+            "partition_function": self.partition_function,
+            "mea": self.mea,
+            "mea_gamma": self.mea_gamma,
+            "beta_scale": self.beta_scale,
+            "cofold_all_pf": self.cofold_all_pf,
+            "cofold_concentrations": self.cofold_concentrations,
+            "generate_svg": self.generate_svg,
+            "layout_type": self.layout_type,
+            "constraint": self.constraint,
+            "enforce_constraint": self.enforce_constraint,
+            "extra_args": self.extra_args,
+        }
+
+    def build_cli_args(self, executable: str | None = None) -> list[str]:
+        """Build the ViennaRNA CLI argument vector for the selected `mode`."""
+        m = (self.mode or "fold").strip().lower()
+        bin_name = executable or {"fold": "RNAfold", "alifold": "RNAalifold", "cofold": "RNAcofold"}.get(m, "RNAfold")
+        cmd: list[str] = [bin_name, "--noPS", "-T", f"{self.temperature:.2f}", "-d", str(int(self.dangle))]
+
+        if abs(self.salt - 1.021) > 1e-4:
+            cmd.extend(["--salt", f"{self.salt:.4g}"])
+        if self.salt_dp is not None and self.salt_dp > 0:
+            cmd.extend(["--saltDP", f"{self.salt_dp:.4g}"])
+
+        if self.circular and m in ("fold", "alifold"):
+            cmd.append("--circ")
+        if self.no_lonely_pairs:
+            cmd.append("--noLP")
+        if self.no_gu:
+            cmd.append("--noGU")
+        if self.no_closing_gu:
+            cmd.append("--noClosingGU")
+        if self.no_tetra:
+            cmd.append("--noTetra")
+        if self.gquad and m == "fold":
+            cmd.append("-g")
+        if self.max_bp_span > 0 and m in ("fold", "alifold"):
+            cmd.extend(["--maxBPspan", str(int(self.max_bp_span))])
+        if self.param_file:
+            cmd.extend(["-P", self.param_file])
+
+        # RNAalifold-specific covariance/scoring flags
+        if m == "alifold":
+            if abs(self.alifold_cfactor - 1.0) > 1e-4:
+                cmd.extend(["--cfactor", f"{self.alifold_cfactor:.4g}"])
+            if abs(self.alifold_nfactor - 1.0) > 1e-4:
+                cmd.extend(["--nfactor", f"{self.alifold_nfactor:.4g}"])
+            if self.alifold_ribosum:
+                cmd.append("--ribosum_scoring")
+            if self.alifold_old:
+                cmd.append("--old")
+
+        # Partition function / MEA / betaScale
+        want_pf = self.partition_function or self.mea or (m == "cofold" and (self.cofold_all_pf or self.cofold_concentrations))
+        if want_pf:
+            cmd.append("-p")
+        if self.mea and m in ("fold", "alifold"):
+            cmd.append(f"--MEA={self.mea_gamma:.4g}" if abs(self.mea_gamma - 1.0) > 1e-4 else "--MEA")
+        if want_pf and abs(self.beta_scale - 1.0) > 1e-4:
+            cmd.extend(["--betaScale", f"{self.beta_scale:.4g}"])
+
+        # RNAcofold-specific partition/concentration flags
+        if m == "cofold":
+            if self.cofold_all_pf:
+                cmd.append("-a")
+            if self.cofold_concentrations:
+                cmd.append("-c")
+
+        # Structure constraints
+        if self.constraint and m in ("fold", "cofold"):
+            cmd.append("-C")
+            if self.enforce_constraint:
+                cmd.append("--enforceConstraint")
+
+        # User-supplied extra CLI flags
+        if self.extra_args:
+            try:
+                cmd.extend(shlex.split(self.extra_args))
+            except ValueError:
+                cmd.extend(self.extra_args.split())
+
+        return cmd
 
 
 @dataclass
@@ -659,25 +825,11 @@ class ViennaRnaTool(BaseLocalTool):
         cancel_event: threading.Event | None = None,
         progress_cb: ProgressCallback | None = None,
     ) -> ToolJobResult:
-        mode = str(spec.params.get("mode") or "fold").strip().lower()
-        temperature = float(spec.params.get("temperature", 37.0))
-        circular = bool(spec.params.get("circular", False))
-        partition_fn = bool(spec.params.get("partition_function", False))
-        no_lp = bool(spec.params.get("no_lonely_pairs", False))
-        gquad = bool(spec.params.get("gquad", False))
-        dangle = int(spec.params.get("dangle", 2))
-        generate_svg = bool(spec.params.get("generate_svg", True))
-        layout_type = max(0, min(4, int(spec.params.get("layout_type", 1))))
-
-        cmd = [executable, "--noPS", "-T", f"{temperature:.2f}", "-d", str(dangle)]
-        if circular and mode in ("fold", "alifold"):
-            cmd.append("--circ")
-        if partition_fn:
-            cmd.append("-p")
-        if no_lp:
-            cmd.append("--noLP")
-        if gquad and mode == "fold":
-            cmd.append("-g")
+        opts = RnaFoldOptions.from_params(spec.params)
+        mode = opts.mode
+        generate_svg = opts.generate_svg
+        layout_type = opts.layout_type
+        cmd = opts.build_cli_args(executable=executable)
 
         stdin_text: str | None = None
         expected_input_seq = ""
@@ -695,7 +847,8 @@ class ViennaRnaTool(BaseLocalTool):
             if not s1 or not s2:
                 raise ValueError("Both sequences for RNAcofold must contain valid nucleotide bases.")
             expected_input_seq = f"{s1}&{s2}"
-            stdin_text = f">{spec.records[0].name}&{spec.records[1].name}\n{expected_input_seq}\n"
+            constraint_line = f"{opts.constraint}\n" if opts.constraint else ""
+            stdin_text = f">{spec.records[0].name}&{spec.records[1].name}\n{expected_input_seq}\n{constraint_line}"
         else:
             if not spec.records:
                 raise ValueError("RNAfold requires a nucleotide sequence.")
@@ -705,7 +858,8 @@ class ViennaRnaTool(BaseLocalTool):
             if not seq_rna:
                 raise ValueError(f"Sequence '{rec.name}' has no valid nucleotide bases (A/C/G/T/U).")
             expected_input_seq = seq_rna
-            stdin_text = f">{rec.name}\n{seq_rna}\n"
+            constraint_line = f"{opts.constraint}\n" if opts.constraint else ""
+            stdin_text = f">{rec.name}\n{seq_rna}\n{constraint_line}"
 
         rc, stdout, stderr = run_cancellable_subprocess(
             cmd,

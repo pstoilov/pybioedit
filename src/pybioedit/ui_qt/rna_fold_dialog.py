@@ -19,10 +19,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -36,6 +38,7 @@ from ..models import SequenceAnnotation, SequenceRecord
 from ..tools.base import ToolCancelledError, ToolJobResult, ToolJobSpec
 from ..tools.vienna_rna import (
     RNAPLOT_LAYOUTS,
+    RnaFoldOptions,
     RnaFoldOutput,
     ViennaRnaTool,
     detect_viennarna_installation,
@@ -276,22 +279,26 @@ class QtViennaRnaDialog(QDialog):
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
         root.addWidget(splitter, stretch=1)
 
-        # --- Left panel: parameters ---
+        # --- Left panel: organized 4-tab parameter controls ---
         left = QWidget(splitter)
         left_layout = QVBoxLayout(left)
 
-        param_box = QGroupBox("Folding Parameters", left)
-        form = QFormLayout(param_box)
+        self.param_tabs = QTabWidget(left)
+        left_layout.addWidget(self.param_tabs, stretch=1)
 
-        self.mode_cb = QComboBox(param_box)
+        # Tab 1: General & Input
+        tab_gen = QWidget(self.param_tabs)
+        gen_form = QFormLayout(tab_gen)
+
+        self.mode_cb = QComboBox(tab_gen)
         self.mode_cb.addItem("Single Sequence (RNAfold)", "fold")
         self.mode_cb.addItem("Alignment Consensus (RNAalifold)", "alifold")
         self.mode_cb.addItem("2-Sequence Dimer (RNAcofold)", "cofold")
         self.mode_cb.currentIndexChanged.connect(self._on_mode_changed)
-        form.addRow("Mode:", self.mode_cb)
+        gen_form.addRow("Program:", self.mode_cb)
 
-        self.seq1_cb = QComboBox(param_box)
-        self.seq2_cb = QComboBox(param_box)
+        self.seq1_cb = QComboBox(tab_gen)
+        self.seq2_cb = QComboBox(tab_gen)
         for idx, rec in enumerate(self._records):
             label = f"{idx + 1}. {rec.name} ({len(rec)} nt)"
             self.seq1_cb.addItem(label, idx)
@@ -306,44 +313,138 @@ class QtViennaRnaDialog(QDialog):
             self.seq2_cb.setCurrentIndex(1)
         self.seq1_cb.currentIndexChanged.connect(self._sync_topology_checkbox)
 
-        self._seq1_label = QLabel("Sequence:", param_box)
-        self._seq2_label = QLabel("Second Sequence:", param_box)
-        form.addRow(self._seq1_label, self.seq1_cb)
-        form.addRow(self._seq2_label, self.seq2_cb)
+        self._seq1_label = QLabel("Sequence:", tab_gen)
+        self._seq2_label = QLabel("Second Sequence:", tab_gen)
+        gen_form.addRow(self._seq1_label, self.seq1_cb)
+        gen_form.addRow(self._seq2_label, self.seq2_cb)
 
-        self.temp_sb = QDoubleSpinBox(param_box)
+        self.temp_sb = QDoubleSpinBox(tab_gen)
         self.temp_sb.setRange(0.0, 100.0)
         self.temp_sb.setSingleStep(1.0)
         self.temp_sb.setValue(37.0)
         self.temp_sb.setSuffix(" °C")
-        form.addRow("Temperature:", self.temp_sb)
+        gen_form.addRow("Temperature (-T):", self.temp_sb)
 
-        self.dangle_cb = QComboBox(param_box)
+        self.salt_sb = QDoubleSpinBox(tab_gen)
+        self.salt_sb.setRange(0.001, 5.0)
+        self.salt_sb.setDecimals(3)
+        self.salt_sb.setSingleStep(0.05)
+        self.salt_sb.setValue(1.021)
+        self.salt_sb.setSuffix(" M Na+")
+        gen_form.addRow("Salt (--salt):", self.salt_sb)
+
+        self.circ_chk = QCheckBox("Circular RNA (--circ)", tab_gen)
+        gen_form.addRow("", self.circ_chk)
+        self.param_tabs.addTab(tab_gen, "General")
+
+        # Tab 2: Thermodynamics & Model
+        tab_thermo = QWidget(self.param_tabs)
+        thermo_form = QFormLayout(tab_thermo)
+
+        self.dangle_cb = QComboBox(tab_thermo)
         self.dangle_cb.addItem("2 — Dangling ends on both sides (default)", 2)
         self.dangle_cb.addItem("0 — Ignore dangling ends", 0)
-        self.dangle_cb.addItem("1 — Unpaired bases participate in at most 1 dangle", 1)
+        self.dangle_cb.addItem("1 — Unpaired bases in at most 1 dangle", 1)
         self.dangle_cb.addItem("3 — Coaxial stacking of adjacent helices", 3)
-        form.addRow("Dangle Model (-d):", self.dangle_cb)
+        thermo_form.addRow("Dangle (-d):", self.dangle_cb)
 
-        self.circ_chk = QCheckBox("Circular RNA (--circ)", param_box)
-        self.pf_chk = QCheckBox("Compute partition function & centroid (-p)", param_box)
+        self.max_bp_span_sb = QSpinBox(tab_thermo)
+        self.max_bp_span_sb.setRange(-1, 50000)
+        self.max_bp_span_sb.setValue(-1)
+        self.max_bp_span_sb.setSpecialValueText("Unlimited (-1)")
+        thermo_form.addRow("Max BP Span:", self.max_bp_span_sb)
+
+        self.nolp_chk = QCheckBox("Disallow lonely base pairs (--noLP)", tab_thermo)
+        self.nogu_chk = QCheckBox("Disallow GU base pairs (--noGU)", tab_thermo)
+        self.noclosing_gu_chk = QCheckBox("Disallow closing GU pairs (--noClosingGU)", tab_thermo)
+        self.notetra_chk = QCheckBox("Disable special tetraloop energies (--noTetra)", tab_thermo)
+        self.gquad_chk = QCheckBox("Incorporate G-quadruplexes (-g)", tab_thermo)
+        thermo_form.addRow("", self.nolp_chk)
+        thermo_form.addRow("", self.nogu_chk)
+        thermo_form.addRow("", self.noclosing_gu_chk)
+        thermo_form.addRow("", self.notetra_chk)
+        thermo_form.addRow("", self.gquad_chk)
+
+        param_row = QHBoxLayout()
+        self.param_file_edit = QLineEdit("", tab_thermo)
+        self.param_file_edit.setPlaceholderText("Optional energy parameter file (-P)")
+        btn_param_browse = QPushButton("Browse...", tab_thermo)
+        btn_param_browse.clicked.connect(self._browse_param_file)
+        param_row.addWidget(self.param_file_edit, stretch=1)
+        param_row.addWidget(btn_param_browse)
+        thermo_form.addRow("Param File (-P):", param_row)
+
+        self.cfactor_sb = QDoubleSpinBox(tab_thermo)
+        self.cfactor_sb.setRange(0.0, 10.0)
+        self.cfactor_sb.setSingleStep(0.1)
+        self.cfactor_sb.setValue(1.0)
+        self.nfactor_sb = QDoubleSpinBox(tab_thermo)
+        self.nfactor_sb.setRange(0.0, 10.0)
+        self.nfactor_sb.setSingleStep(0.1)
+        self.nfactor_sb.setValue(1.0)
+        self.ribosum_chk = QCheckBox("RIBOSUM scoring (--ribosum_scoring)", tab_thermo)
+        self.alifold_old_chk = QCheckBox("Legacy alifold scoring (--old)", tab_thermo)
+        thermo_form.addRow("Alifold cfactor:", self.cfactor_sb)
+        thermo_form.addRow("Alifold nfactor:", self.nfactor_sb)
+        thermo_form.addRow("", self.ribosum_chk)
+        thermo_form.addRow("", self.alifold_old_chk)
+        self.param_tabs.addTab(tab_thermo, "Thermo")
+
+        # Tab 3: Algorithms & Output
+        tab_algo = QWidget(self.param_tabs)
+        algo_form = QFormLayout(tab_algo)
+
+        self.pf_chk = QCheckBox("Partition function & centroid (-p)", tab_algo)
         self.pf_chk.setChecked(True)
-        self.nolp_chk = QCheckBox("Disallow lonely base pairs (--noLP)", param_box)
-        self.gquad_chk = QCheckBox("Incorporate G-quadruplexes (-g)", param_box)
-        self.layout_cb = QComboBox(param_box)
+        self.mea_chk = QCheckBox("Compute MEA structure (--MEA)", tab_algo)
+        self.mea_gamma_sb = QDoubleSpinBox(tab_algo)
+        self.mea_gamma_sb.setRange(0.01, 20.0)
+        self.mea_gamma_sb.setSingleStep(0.25)
+        self.mea_gamma_sb.setValue(1.0)
+        self.beta_scale_sb = QDoubleSpinBox(tab_algo)
+        self.beta_scale_sb.setRange(0.1, 10.0)
+        self.beta_scale_sb.setSingleStep(0.1)
+        self.beta_scale_sb.setValue(1.0)
+
+        self.cofold_all_pf_chk = QCheckBox("Compute all dimer/monomer PFs (-a)", tab_algo)
+        self.cofold_conc_chk = QCheckBox("Compute equilibrium concentrations (-c)", tab_algo)
+
+        self.layout_cb = QComboBox(tab_algo)
         for layout_id, layout_label in RNAPLOT_LAYOUTS:
             self.layout_cb.addItem(f"{layout_id} — {layout_label}", layout_id)
-        form.addRow("RNAplot Layout (-t):", self.layout_cb)
-
-        self.svg_chk = QCheckBox("Plot 2D structure with RNAplot (SVG)", param_box)
+        self.svg_chk = QCheckBox("Plot 2D structure with RNAplot (SVG)", tab_algo)
         self.svg_chk.setChecked(True)
 
-        form.addRow("", self.circ_chk)
-        form.addRow("", self.pf_chk)
-        form.addRow("", self.nolp_chk)
-        form.addRow("", self.gquad_chk)
-        form.addRow("", self.svg_chk)
-        left_layout.addWidget(param_box)
+        algo_form.addRow("", self.pf_chk)
+        algo_form.addRow("", self.mea_chk)
+        algo_form.addRow("MEA Gamma:", self.mea_gamma_sb)
+        algo_form.addRow("Beta Scale:", self.beta_scale_sb)
+        algo_form.addRow("", self.cofold_all_pf_chk)
+        algo_form.addRow("", self.cofold_conc_chk)
+        algo_form.addRow("RNAplot Layout (-t):", self.layout_cb)
+        algo_form.addRow("", self.svg_chk)
+        self.param_tabs.addTab(tab_algo, "Algo / Plot")
+
+        # Tab 4: Constraints & Advanced
+        tab_adv = QWidget(self.param_tabs)
+        adv_form = QFormLayout(tab_adv)
+
+        self.constraint_edit = QLineEdit("", tab_adv)
+        self.constraint_edit.setPlaceholderText("Optional dot-bracket constraint (-C), e.g. ...(((...)))...")
+        self.enforce_constraint_chk = QCheckBox("Enforce hard constraints (--enforceConstraint)", tab_adv)
+        self.extra_args_edit = QLineEdit("", tab_adv)
+        self.extra_args_edit.setPlaceholderText("Optional extra CLI flags, e.g. --noconv --partfunc=2")
+
+        self.cmd_preview_edit = QPlainTextEdit(tab_adv)
+        self.cmd_preview_edit.setReadOnly(True)
+        self.cmd_preview_edit.setMaximumHeight(74)
+        self.cmd_preview_edit.setFont(QFont(self._prefs.font_family or "Courier New", 9))
+
+        adv_form.addRow("Constraint (-C):", self.constraint_edit)
+        adv_form.addRow("", self.enforce_constraint_chk)
+        adv_form.addRow("Extra CLI Flags:", self.extra_args_edit)
+        adv_form.addRow("Command Preview:", self.cmd_preview_edit)
+        self.param_tabs.addTab(tab_adv, "Advanced")
 
         btn_row = QHBoxLayout()
         self.run_btn = QPushButton("Run Folding", left)
@@ -351,14 +452,16 @@ class QtViennaRnaDialog(QDialog):
         self.cancel_btn = QPushButton("Cancel", left)
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.clicked.connect(self._cancel_folding)
+        self.reset_btn = QPushButton("Reset Defaults", left)
+        self.reset_btn.clicked.connect(self.reset_defaults)
         btn_row.addWidget(self.run_btn)
         btn_row.addWidget(self.cancel_btn)
+        btn_row.addWidget(self.reset_btn)
         left_layout.addLayout(btn_row)
 
         self._status_lbl = QLabel("Ready.", left)
         self._status_lbl.setWordWrap(True)
         left_layout.addWidget(self._status_lbl)
-        left_layout.addStretch(1)
 
         # --- Right panel: results tabs ---
         self.tabs = QTabWidget(splitter)
@@ -439,10 +542,40 @@ class QtViennaRnaDialog(QDialog):
         bp_layout.addLayout(ann_row)
         self.tabs.addTab(tab_bp, "Base Pairs")
 
-        splitter.setSizes([310, 650])
+        splitter.setSizes([360, 620])
+        for sig in (
+            self.mode_cb.currentIndexChanged,
+            self.temp_sb.valueChanged,
+            self.salt_sb.valueChanged,
+            self.circ_chk.toggled,
+            self.dangle_cb.currentIndexChanged,
+            self.max_bp_span_sb.valueChanged,
+            self.nolp_chk.toggled,
+            self.nogu_chk.toggled,
+            self.noclosing_gu_chk.toggled,
+            self.notetra_chk.toggled,
+            self.gquad_chk.toggled,
+            self.param_file_edit.textChanged,
+            self.cfactor_sb.valueChanged,
+            self.nfactor_sb.valueChanged,
+            self.ribosum_chk.toggled,
+            self.alifold_old_chk.toggled,
+            self.pf_chk.toggled,
+            self.mea_chk.toggled,
+            self.mea_gamma_sb.valueChanged,
+            self.beta_scale_sb.valueChanged,
+            self.cofold_all_pf_chk.toggled,
+            self.cofold_conc_chk.toggled,
+            self.constraint_edit.textChanged,
+            self.enforce_constraint_chk.toggled,
+            self.extra_args_edit.textChanged,
+        ):
+            sig.connect(self._update_command_preview)
+
         self._on_mode_changed()
         self._sync_topology_checkbox()
         self._refresh_installation_banner()
+        self._update_command_preview()
 
     def _refresh_installation_banner(self) -> None:
         cfg = self._prefs.get_tool_path("viennarna")
@@ -467,13 +600,96 @@ class QtViennaRnaDialog(QDialog):
         self._refresh_installation_banner()
 
     def _on_mode_changed(self) -> None:
-        mode = self.mode_cb.currentData()
+        mode = str(self.mode_cb.currentData() or "fold")
         self._seq1_label.setVisible(mode in ("fold", "cofold"))
         self.seq1_cb.setVisible(mode in ("fold", "cofold"))
         self._seq2_label.setVisible(mode == "cofold")
         self.seq2_cb.setVisible(mode == "cofold")
         self.circ_chk.setEnabled(mode in ("fold", "alifold"))
         self.gquad_chk.setEnabled(mode == "fold")
+        self.max_bp_span_sb.setEnabled(mode in ("fold", "alifold"))
+        self.mea_chk.setEnabled(mode in ("fold", "alifold"))
+        self.mea_gamma_sb.setEnabled(mode in ("fold", "alifold"))
+        self.cfactor_sb.setEnabled(mode == "alifold")
+        self.nfactor_sb.setEnabled(mode == "alifold")
+        self.ribosum_chk.setEnabled(mode == "alifold")
+        self.alifold_old_chk.setEnabled(mode == "alifold")
+        self.cofold_all_pf_chk.setEnabled(mode == "cofold")
+        self.cofold_conc_chk.setEnabled(mode == "cofold")
+        self.constraint_edit.setEnabled(mode in ("fold", "cofold"))
+        self.enforce_constraint_chk.setEnabled(mode in ("fold", "cofold"))
+        self._update_command_preview()
+
+    def _browse_param_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select ViennaRNA Energy Parameter File", "", "Parameter Files (*.par);;All Files (*)"
+        )
+        if path:
+            self.param_file_edit.setText(path)
+
+    def build_options(self) -> RnaFoldOptions:
+        return RnaFoldOptions(
+            mode=str(self.mode_cb.currentData() or "fold"),
+            temperature=float(self.temp_sb.value()),
+            circular=bool(self.circ_chk.isChecked()),
+            salt=float(self.salt_sb.value()),
+            dangle=int(self.dangle_cb.currentData() if self.dangle_cb.currentData() is not None else 2),
+            no_lonely_pairs=bool(self.nolp_chk.isChecked()),
+            no_gu=bool(self.nogu_chk.isChecked()),
+            no_closing_gu=bool(self.noclosing_gu_chk.isChecked()),
+            no_tetra=bool(self.notetra_chk.isChecked()),
+            gquad=bool(self.gquad_chk.isChecked()),
+            max_bp_span=int(self.max_bp_span_sb.value()),
+            param_file=self.param_file_edit.text().strip(),
+            alifold_cfactor=float(self.cfactor_sb.value()),
+            alifold_nfactor=float(self.nfactor_sb.value()),
+            alifold_ribosum=bool(self.ribosum_chk.isChecked()),
+            alifold_old=bool(self.alifold_old_chk.isChecked()),
+            partition_function=bool(self.pf_chk.isChecked()),
+            mea=bool(self.mea_chk.isChecked()),
+            mea_gamma=float(self.mea_gamma_sb.value()),
+            beta_scale=float(self.beta_scale_sb.value()),
+            cofold_all_pf=bool(self.cofold_all_pf_chk.isChecked()),
+            cofold_concentrations=bool(self.cofold_conc_chk.isChecked()),
+            generate_svg=bool(self.svg_chk.isChecked()),
+            layout_type=int(self.layout_cb.currentData() if self.layout_cb.currentData() is not None else 1),
+            constraint=self.constraint_edit.text().strip(),
+            enforce_constraint=bool(self.enforce_constraint_chk.isChecked()),
+            extra_args=self.extra_args_edit.text().strip(),
+        )
+
+    def reset_defaults(self) -> None:
+        self.temp_sb.setValue(37.0)
+        self.salt_sb.setValue(1.021)
+        self.dangle_cb.setCurrentIndex(0)
+        self.max_bp_span_sb.setValue(-1)
+        self.nolp_chk.setChecked(False)
+        self.nogu_chk.setChecked(False)
+        self.noclosing_gu_chk.setChecked(False)
+        self.notetra_chk.setChecked(False)
+        self.gquad_chk.setChecked(False)
+        self.param_file_edit.clear()
+        self.cfactor_sb.setValue(1.0)
+        self.nfactor_sb.setValue(1.0)
+        self.ribosum_chk.setChecked(False)
+        self.alifold_old_chk.setChecked(False)
+        self.pf_chk.setChecked(True)
+        self.mea_chk.setChecked(False)
+        self.mea_gamma_sb.setValue(1.0)
+        self.beta_scale_sb.setValue(1.0)
+        self.cofold_all_pf_chk.setChecked(False)
+        self.cofold_conc_chk.setChecked(False)
+        self.layout_cb.setCurrentIndex(0)
+        self.svg_chk.setChecked(True)
+        self.constraint_edit.clear()
+        self.enforce_constraint_chk.setChecked(False)
+        self.extra_args_edit.clear()
+        self._sync_topology_checkbox()
+        self._update_command_preview()
+
+    def _update_command_preview(self) -> None:
+        cmd = self.build_options().build_cli_args()
+        self.cmd_preview_edit.setPlainText(" ".join(cmd))
 
     def _sync_topology_checkbox(self) -> None:
         idx = self.seq1_cb.currentData()
@@ -514,17 +730,7 @@ class QtViennaRnaDialog(QDialog):
             tool_id="viennarna",
             records=recs,
             target_record_index=target_idx,
-            params={
-                "mode": mode,
-                "temperature": float(self.temp_sb.value()),
-                "circular": bool(self.circ_chk.isChecked()),
-                "partition_function": bool(self.pf_chk.isChecked()),
-                "no_lonely_pairs": bool(self.nolp_chk.isChecked()),
-                "gquad": bool(self.gquad_chk.isChecked()),
-                "dangle": int(self.dangle_cb.currentData() or 2),
-                "generate_svg": bool(self.svg_chk.isChecked()),
-                "layout_type": int(self.layout_cb.currentData() if self.layout_cb.currentData() is not None else 1),
-            },
+            params=self.build_options().to_params(),
         )
 
         self.run_btn.setEnabled(False)

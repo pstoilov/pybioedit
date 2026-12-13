@@ -45,6 +45,8 @@ PyBioEdit can be installed either from prebuilt release binaries in `dist/` or f
 
 ---
 
+* **Multiple Alignment Graphics Export:** Open **File -> Export Alignment Graphic (SVG/PDF/PNG)...** to preview and export wrapped 10-residue-block alignment figures with an alignment position ruler, per-sequence ungapped start/end coordinates, and Color, Identity, Conservation, or Dot-masked shading.
+
 ## Part 3: Annotations, Plasmids & Molecular Biology
 
 ### Feature Annotations
@@ -68,9 +70,9 @@ All tools run asynchronously in background worker threads with live progress upd
 * **Multiple Sequence Alignment:** Run **MAFFT**, **MUSCLE (v5)**, or **Clustal Omega** on selected sequences.
 * **Contig Assembly:** Assemble overlapping Sanger traces (`.ab1`) or sequence reads into consensus contigs with variant calling.
 * **Primer3 Design:** Design PCR primer pairs and internal probes (TaqMan/hybridization) with customizable naming, thermodynamic parameters, and a non-modal oligo/pair statistics panel.
-* **Local BLAST+ & Online NCBI QBLAST:** Run local `blastn`/`blastp`/`blastx`/`tblastn` or submit jobs to NCBI QBLAST. Inspect HSP alignments, annotate hits directly onto your query, and batch-retrieve GenBank subject sequences.
+* **Local BLAST+:** Run local `blastn`/`blastp`/`blastx`/`tblastn`, inspect HSP alignments, and annotate hits directly onto your query. *(Online NCBI BLAST and UCSC Genome Browser workflows are handled via the **PyBioEdit Browser Connector** extension.)*
 * **pLannotate:** Automatically annotate engineered plasmids using local pLannotate if installed.
-* **RNA Secondary Structure (ViennaRNA):** Predict single-sequence MFE/centroid folds (`RNAfold`), alignment consensus structures (`RNAalifold`), and 2-sequence dimers (`RNAcofold`) with 2D SVG visualization (`RNAplot`), SVG/PNG export, and one-click stem annotation back onto your sequence.
+* **RNA Secondary Structure (ViennaRNA):** Predict single-sequence MFE/centroid/MEA folds (`RNAfold`), alignment consensus structures (`RNAalifold`), and 2-sequence dimers (`RNAcofold`) with a 4-tab parameter panel (**General**, **Thermo**, **Algo / Plot**, **Advanced**), live CLI preview, 2D SVG visualization (`RNAplot`), SVG/PNG export, and one-click stem annotation back onto your sequence.
 
 ---
 

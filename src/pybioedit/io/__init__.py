@@ -1,5 +1,12 @@
 """Sequence, alignment, and chromatogram I/O helpers."""
 
+from .alignment_export import (
+    AlignmentGraphicOptions,
+    compute_line_ungapped_bounds,
+    export_alignment_graphic_svg,
+    render_alignment_graphic_svg,
+    render_alignment_graphic_svg_pages,
+)
 from .gel_export import render_gel_svg
 from .plasmid_export import render_plasmid_map_svg
 from .alignment_io import (
@@ -47,6 +54,11 @@ from .sequence_export import (
 
 __all__ = [
     "ANNOTATION_CAPABLE_FORMATS",
+    "AlignmentGraphicOptions",
+    "compute_line_ungapped_bounds",
+    "export_alignment_graphic_svg",
+    "render_alignment_graphic_svg",
+    "render_alignment_graphic_svg_pages",
     "HAS_BIOPYTHON",
     "PAGE_PRESETS_PT",
     "PageSetup",

@@ -39,3 +39,8 @@ Append-only log of settled architectural and packaging trade-offs. Consult befor
 * **Status:** Accepted
 * **Decision:** Long-running bioinformatics tools (aligners, BLAST, Primer3, UCSC, ViennaRNA, `RNAplot`) run inside `QThread` workers backed by `threading.Event` cancellation and open in non-modal windows/dialogs.
 * **Rationale:** Keeps the main alignment workspace interactive and allows users to inspect sequences while jobs run.
+
+### ADR-008: Retire Standalone Online BLAST & UCSC Genome Browser UI in Favor of Browser Connector
+* **Status:** Accepted
+* **Decision:** Remove standalone **"NCBI Online BLAST..."** and **"UCSC Genome Browser..."** entry points from the Tools menu, toolbar, context menu, and `keybindings.py`, while retaining `tools/remote/ncbi_blast.py`, `tools/remote/ucsc_api.py`, `connector_imports.py`, and results viewers (`QtBlastAlignmentViewerDialog`, UCSC track tree) for the **PyBioEdit Connector** browser extension.
+* **Rationale:** Eliminates duplicate web-form UI maintenance inside Qt now that the Chrome/Edge/Firefox browser extension provides direct two-way integration with the live NCBI BLAST and UCSC Genome Browser web interfaces.
