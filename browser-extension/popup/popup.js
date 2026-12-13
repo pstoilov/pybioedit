@@ -8,6 +8,7 @@ const docSelect = document.getElementById("doc-select");
 const selPreviewEl = document.getElementById("sel-preview");
 const molWarningEl = document.getElementById("mol-warning");
 const btnInject = document.getElementById("btn-inject");
+const btnAppend = document.getElementById("btn-append");
 const btnExtract = document.getElementById("btn-extract");
 const logEl = document.getElementById("log");
 
@@ -30,6 +31,7 @@ function updateSelectionPreview() {
     selPreviewEl.textContent = "No sequence open in PyBioEdit.";
     molWarningEl.classList.add("hidden");
     btnInject.disabled = true;
+    btnAppend.disabled = true;
     return;
   }
 
@@ -56,6 +58,7 @@ function updateSelectionPreview() {
   }
 
   btnInject.disabled = !detectedSite?.canInject;
+  btnAppend.disabled = !(detectedSite?.canInject && detectedSite?.supportsMultiple);
 }
 
 async function refreshSelection(docId = "") {
@@ -125,6 +128,13 @@ async function init() {
 
     if (detected.canInject) {
       pullCard.classList.remove("hidden");
+      if (detected.supportsMultiple) {
+        btnInject.textContent = "Replace";
+        btnAppend.classList.remove("hidden");
+      } else {
+        btnInject.textContent = "Pull Sequence(s) from PyBioEdit";
+        btnAppend.classList.add("hidden");
+      }
       await refreshSelection();
     }
     if (detected.canExtract) {
@@ -146,9 +156,10 @@ docSelect.addEventListener("change", async () => {
   await refreshSelection(docSelect.value);
 });
 
-btnInject.addEventListener("click", async () => {
+async function doInject(mode) {
   btnInject.disabled = true;
-  setLog("Sending sequence(s) to page...");
+  btnAppend.disabled = true;
+  setLog(mode === "append" ? "Appending sequence(s) to page..." : "Sending sequence(s) to page...");
   try {
     await refreshSelection(docSelect.value);
     const data = currentSelectionData;
@@ -161,14 +172,16 @@ btnInject.addEventListener("click", async () => {
     }
     const res = await chrome.tabs.sendMessage(activeTabId, {
       type: "INJECT",
+      mode,
       active: data.active,
       selection: data
     });
     if (res?.ok) {
+      const verb = mode === "append" ? "Appended" : "Inserted";
       setLog(
         selected.length > 1
-          ? `Inserted ${selected.length} sequences.`
-          : `Inserted ${selected[0].name}.`,
+          ? `${verb} ${selected.length} sequences.`
+          : `${verb} ${selected[0].name}.`,
         "ok"
       );
     } else {
@@ -176,8 +189,12 @@ btnInject.addEventListener("click", async () => {
     }
   } finally {
     btnInject.disabled = !detectedSite?.canInject;
+    btnAppend.disabled = !(detectedSite?.canInject && detectedSite?.supportsMultiple);
   }
-});
+}
+
+btnInject.addEventListener("click", () => doInject("replace"));
+btnAppend.addEventListener("click", () => doInject("append"));
 
 btnExtract.addEventListener("click", async () => {
   const origLabel = btnExtract.textContent;

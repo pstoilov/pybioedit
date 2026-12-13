@@ -43,7 +43,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     });
   } else if (msg.type === "INJECT") {
     const target = msg.selection || msg.active;
-    const applied = translator.inject(document, target);
+    const applied = translator.inject(document, target, msg.mode || "replace");
     sendResponse({ ok: applied, error: applied ? null : "Target input not found on page." });
   } else if (msg.type === "EXTRACT") {
     Promise.resolve(translator.extract(document, window.location.href))

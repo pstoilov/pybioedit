@@ -390,12 +390,14 @@ def get_viennarna_version(executable: str) -> str:
 
 
 def sanitize_rna_sequence(raw: str, keep_gaps: bool = False) -> str:
-    """Normalize a nucleotide sequence for ViennaRNA (uppercase, T -> U, optional gap retention)."""
+    """Normalize a nucleotide sequence for ViennaRNA without altering T/U bases.
+
+    Preserves both DNA (`T`) and RNA (`U`) bases so users can fold with either RNA or
+    DNA parameter sets (`-P dna_mathews2004.par`, etc.).
+    """
     chars: list[str] = []
     for ch in raw.upper():
-        if ch == "T":
-            chars.append("U")
-        elif ch in ("A", "C", "G", "U", "N"):
+        if ch in ("A", "C", "G", "T", "U", "N"):
             chars.append(ch)
         elif keep_gaps and ch in ("-", "."):
             chars.append("-")

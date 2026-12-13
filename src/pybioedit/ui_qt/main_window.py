@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..config.keybindings import DEFAULT_KEYBINDINGS, tk_shortcut_to_portable
 from ..config.preferences import UserPreferences, load_preferences
+from ..config.themes import AA_COLOR_SCHEMES, NUC_COLOR_SCHEMES
 from ..connector_qt import ConnectorBridge
 from ..controllers import AlignmentController
 from ..io.alignment_io import render_alignment_svg
@@ -39,7 +40,7 @@ from ..io.registry import (
 )
 from ..io.trace_io import build_demo_chromatogram, load_chromatogram_file
 from ..models import SequenceRecord
-from ..models.analysis import compute_shannon_entropy
+from ..models.analysis import compute_shannon_entropy, infer_sequence_type
 from ..tools.aligners import find_aligner_executable, run_cli_aligner
 from .alignment_canvas import QtAlignmentCanvas
 from .icons import apply_qt_theme_palette, get_qicon
@@ -185,6 +186,7 @@ class QtMainWindow(QMainWindow):
         self._build_actions()
         self._build_menus()
         self._build_toolbar()
+        self._apply_detected_seq_type(self.controller.records)
 
         self.resize(1180, 700)
         self._update_title()
@@ -404,6 +406,11 @@ class QtMainWindow(QMainWindow):
         self.shade_combo.currentTextChanged.connect(self._on_shade_changed)
         tb.addWidget(self.shade_combo)
 
+        self.color_scheme_combo = QComboBox(tb)
+        self.color_scheme_combo.setToolTip("Residue color scheme (filtered by DNA / AA sequence type)")
+        self.color_scheme_combo.currentTextChanged.connect(self._on_color_scheme_changed)
+        tb.addWidget(self.color_scheme_combo)
+
         self.thresh_spin = QDoubleSpinBox(tb)
         self.thresh_spin.setRange(0.30, 1.00)
         self.thresh_spin.setSingleStep(0.05)
@@ -424,8 +431,46 @@ class QtMainWindow(QMainWindow):
     def _on_tool_mode_changed(self, val: str) -> None:
         self.canvas.tool_mode = val.lower()
 
+    def _populate_color_scheme_combo(self) -> None:
+        if not hasattr(self, "color_scheme_combo"):
+            return
+        is_aa = (self.canvas.seq_type or "DNA").upper() in ("AA", "PROTEIN")
+        schemes = list(AA_COLOR_SCHEMES.keys()) if is_aa else list(NUC_COLOR_SCHEMES.keys())
+        current = (
+            self.preferences.aa_scheme
+            if is_aa
+            else self.preferences.nuc_scheme
+        )
+        self.color_scheme_combo.blockSignals(True)
+        self.color_scheme_combo.clear()
+        self.color_scheme_combo.addItems(schemes)
+        if current in schemes:
+            self.color_scheme_combo.setCurrentText(current)
+        self.color_scheme_combo.blockSignals(False)
+
+    def _on_color_scheme_changed(self, scheme_name: str) -> None:
+        if not scheme_name:
+            return
+        is_aa = (self.canvas.seq_type or "DNA").upper() in ("AA", "PROTEIN")
+        if is_aa and scheme_name in AA_COLOR_SCHEMES:
+            self.preferences.aa_scheme = scheme_name
+        elif (not is_aa) and scheme_name in NUC_COLOR_SCHEMES:
+            self.preferences.nuc_scheme = scheme_name
+        self.canvas.set_preferences(self.preferences)
+        self.canvas.viewport().update()
+
+    def _apply_detected_seq_type(self, records: list[SequenceRecord]) -> None:
+        detected = infer_sequence_type(records)
+        self.canvas.seq_type = detected
+        if hasattr(self, "type_combo"):
+            self.type_combo.blockSignals(True)
+            self.type_combo.setCurrentText(detected)
+            self.type_combo.blockSignals(False)
+        self._populate_color_scheme_combo()
+
     def _on_seq_type_changed(self, value: str) -> None:
         self.canvas.seq_type = value
+        self._populate_color_scheme_combo()
         self.canvas.viewport().update()
 
     def _on_shade_changed(self, value: str) -> None:
@@ -569,8 +614,11 @@ class QtMainWindow(QMainWindow):
             QMessageBox.critical(self, "Import Error", str(exc))
             return
         if recs:
+            was_empty = len(self.controller.records) == 0
             self.controller.push_undo()
             self.controller.records.extend(recs)
+            if was_empty:
+                self._apply_detected_seq_type(self.controller.records)
             self._refresh_canvas()
             self.statusBar().showMessage(f"Imported {len(recs)} sequence(s)")
 
@@ -1229,6 +1277,7 @@ class QtMainWindow(QMainWindow):
             consensus_threshold=self.canvas.consensus_threshold,
             reference_row=self.controller.reference_row,
             preferences=self.preferences,
+            selected_indices=self._target_rows(),
             parent=self,
         )
         dlg.show()

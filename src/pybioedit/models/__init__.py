@@ -8,6 +8,7 @@ from .analysis import (
     compute_conservation_scores,
     compute_shannon_entropy,
     identity_gradient_bin,
+    infer_sequence_type,
     find_six_frame_orfs,
 )
 from .chromatogram import ChromatogramData
@@ -153,6 +154,7 @@ __all__ = [
     "compute_conservation_scores",
     "compute_shannon_entropy",
     "identity_gradient_bin",
+    "infer_sequence_type",
     "filter_restriction_sites",
     "find_six_frame_orfs",
 ]

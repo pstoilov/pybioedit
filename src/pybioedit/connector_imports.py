@@ -39,6 +39,11 @@ def build_import_job_spec(
         }
         if payload.get("database"):
             params["database"] = str(payload["database"]).strip()
+        raw_sel_accs = payload.get("selected_accessions")
+        if isinstance(raw_sel_accs, list):
+            cleaned_accs = [str(a).strip() for a in raw_sel_accs if str(a).strip()]
+            if cleaned_accs:
+                params["selected_accessions"] = cleaned_accs
 
         spec = ToolJobSpec(
             tool_id="ncbi_blast",

@@ -16,6 +16,28 @@ Reverse-chronological engineering log capturing major changes, bug root causes, 
 
 ---
 
+## 2026-12-13 — Patch C: Browser Extension Replace/Append Injection & Selected BLAST Hits Import
+* **Goal:** Support Replace vs. Append sequence injection on multi-FASTA web forms and import only checked alignments from NCBI BLAST result pages.
+* **Changes / Patches:**
+  * Added `applyTextareaValue(box, value, mode)` to `browser-extension/translators/common.js`, forwarded `mode` in `content.js`, added `supportsMultiple: true` to `ncbi_blast.js` and `ucsc.js`, and added **Replace** / **Append** buttons to `popup.html`/`popup.css`/`popup.js`.
+  * Updated `ncbi_blast.js` to collect checked hit accessions into `payload.selected_accessions` (updating the import button label with the count), forwarded them in `connector_imports.py`, and added `filter_blast_xml_by_accessions()` in `ncbi_blast.py`.
+  * Added `tests/test_patch_c_1213.py` and updated `docs/dev/BEHAVIOR_SPEC.md`, `docs/dev/MODULE_INDEX.md`, and `CHANGELOG.md`.
+
+## 2026-12-13 — Patch B: Alignment Graphics Export Fixes (Conservation Shading, Font Controls, Dynamic Blocks, Selected Sequences)
+* **Goal:** Fix uniform conservation shading in alignment graphics export, add `Size -`/`Size +` font controls, dynamically fit 10-residue blocks to page width, and export selected sequences only by default.
+* **Changes / Patches:**
+  * Updated `src/pybioedit/io/alignment_export.py` to blend active color-scheme residue colors by AMAS conservation score (`c_score / 11.0`, matching `alignment_canvas.py`) and default `blocks_per_line=None` to auto-fill page width.
+  * Updated `src/pybioedit/ui_qt/alignment_print_window.py` with `Size -`/`Size +` font controls, dynamic blocks-per-line, and a *Selected sequences only* toggle (defaulting to selected rows passed from `main_window.py`).
+  * Extended `tests/test_patch2_alignment_export.py` and updated `docs/dev/BEHAVIOR_SPEC.md`, `docs/dev/MODULE_INDEX.md`, and `CHANGELOG.md`.
+
+## 2026-12-13 — Patch A: Unaltered RNAfold T/U, Auto Seq-Type, Toolbar Color Scheme & BLAST Subject Range Fetch
+* **Goal:** Preserve DNA/RNA bases for `RNAfold`, auto-detect DNA vs. Protein on file open/import, add a toolbar Color Scheme selector, and fix BLAST subject retrieval hangs + add `Subj Len` column.
+* **Changes / Patches:**
+  * Updated `sanitize_rna_sequence()` in `vienna_rna.py` to preserve `T` and `U` unaltered.
+  * Added `infer_sequence_type()` in `models/analysis.py` and wired auto-detection + a sequence-type-aware **Color Scheme** toolbar combo in `main_window.py`.
+  * Parsed `<Hit_len>` into `BlastHspDetail.hit_len`, added `Subj Len` column to BLAST tables, and updated `fetch_ncbi_subject_record()` to fetch flanked `seq_start`..`seq_stop` regions for subjects >250 kb.
+  * Added `tests/test_patch_a_1213.py` and updated `docs/dev/BEHAVIOR_SPEC.md`, `docs/dev/MODULE_INDEX.md`, and `CHANGELOG.md`.
+
 ## 2026-12-12 — Patch 3: Complete ViennaRNA Parameter Selection (4-Tab UI & CLI Builder)
 * **Goal:** Expose full parameter selection for `RNAfold`, `RNAalifold`, and `RNAcofold` in a clean, grouped 4-tab interface with live command preview.
 * **Changes / Patches:**

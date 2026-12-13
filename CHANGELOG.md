@@ -6,6 +6,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+* **Browser Connector Replace / Append & Selected BLAST Hits:** Added **Replace** and **Append** buttons for multi-FASTA web forms (NCBI BLAST, UCSC BLAT) and support for importing only checked alignments from NCBI BLAST result pages.
+* **Auto Sequence-Type Detection & Toolbar Color Scheme Selector:** Opening/importing files now infers DNA vs. AA automatically and filters the new toolbar Color Scheme pulldown accordingly.
+* **BLAST Subject Size Column:** Added `Subj Len` to the BLAST results table.
 * **Multiple Alignment Graphics Export:** Added **File -> Export Alignment Graphic (SVG/PDF/PNG)...** with live paginated preview, 10-residue blocks, alignment ruler, per-sequence ungapped start/end coordinates, and Color/Identity/Conservation/Dots shading.
 * **Complete ViennaRNA Parameter Controls:** Reorganized `QtViennaRnaDialog` into 4 tabs (**General**, **Thermo**, **Algo / Plot**, **Advanced**) exposing all `RNAfold`/`RNAalifold`/`RNAcofold` options with mode-aware controls, **Reset Defaults**, and a live CLI command preview.
 * **ViennaRNA Local Integration:** Added `ViennaRnaTool` (`RNAfold`, `RNAalifold`, `RNAcofold`, `RNAplot`) with auto-discovery, `Preferences -> External Tools & APIs -> viennarna`, interactive `QtViennaRnaDialog` (5 `RNAplot` layouts `-t 0..4`, MFE/Centroid re-plotting, SVG/PNG export, native arc-diagram fallback, one-click stem annotation), and user installation docs.
@@ -18,6 +21,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 * **Retired Standalone Online BLAST & UCSC UI:** Removed standalone menu/toolbar entries for Online BLAST and UCSC Genome Browser; both workflows remain supported via the PyBioEdit Browser Connector extension.
 
 ### Fixed
+* **Alignment Graphics Export:** Fixed Conservation shading to use variable color-scheme shading matching the main window, added `Size -`/`Size +` font controls, made 10-residue blocks dynamically fill page width, and defaulted export to selected sequences only.
+* **RNAfold DNA/RNA Preservation:** Stopped converting `T` to `U` in `sanitize_rna_sequence()` so users can fold unaltered DNA or RNA sequences.
+* **BLAST Subject Retrieval Hang:** Automatically fetches a flanked `seq_start`..`seq_stop` subregion (±5 kb) for genomic subjects >250 kb instead of downloading multi-megabase chromosome GenBank files.
 * Fixed reading-frame translation rows in the Sequence Editor hiding amino acids whose palette foreground color matched the light canvas background.
 * Escaped bare `&` characters in `RNAplot` SVG XML output from `RNAcofold` dimers and added XML validation with fallback so `QtSvg` renders dimer plots reliably.
 * Updated `tests/test_phase3.py` local plugin registry test for `viennarna`.

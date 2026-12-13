@@ -184,3 +184,6 @@ button:disabled {
 
 .log.ok { color: var(--ok); }
 .log.err { color: var(--err); }
+
+.btn-row { display: flex; gap: 6px; }
+.btn-row button { flex: 1; }

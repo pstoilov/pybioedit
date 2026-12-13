@@ -57,8 +57,8 @@ def _make_dummy_exe(path: Path) -> Path:
 
 class TestViennaRnaIntegration(unittest.TestCase):
     def test_sanitize_rna_sequence(self) -> None:
-        self.assertEqual(sanitize_rna_sequence("atg-c.t"), "AUGCU")
-        self.assertEqual(sanitize_rna_sequence("atg-c.t", keep_gaps=True), "AUG-C-U")
+        self.assertEqual(sanitize_rna_sequence("atg-c.t"), "ATGCT")
+        self.assertEqual(sanitize_rna_sequence("atg-c.t", keep_gaps=True), "ATG-C-T")
 
     def test_parse_rnafold_pf_output_and_stems(self) -> None:
         out = parse_rnafold_stdout(SAMPLE_RNAFOLD_PF_OUT, mode="fold")

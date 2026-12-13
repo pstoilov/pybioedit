@@ -18,16 +18,21 @@ globalThis.PyBioEditTranslators.push({
     const shortPos = posRaw ? `${db ? db + " " : ""}${posRaw}` : db;
     return {
       canInject: Boolean(doc.querySelector("textarea[name='userSeq']")),
+      supportsMultiple: true,
       injectMolecule: "any",
       canExtract,
       extractLabel: shortPos ? `Import UCSC (${shortPos})` : "Import UCSC Region"
     };
   },
 
-  inject: (doc, selection) => {
+  inject: (doc, selection, mode = "replace") => {
     const box = doc.querySelector("textarea[name='userSeq']");
     if (!box) return false;
-    box.value = selection.fasta || selection.active?.fasta || selection.sequence || "";
+    const val = selection.fasta || selection.active?.fasta || selection.sequence || "";
+    if (globalThis.PyBioEditTranslatorUtils?.applyTextareaValue) {
+      return globalThis.PyBioEditTranslatorUtils.applyTextareaValue(box, val, mode);
+    }
+    box.value = mode === "append" && box.value.trim() ? `${box.value.trimEnd()}\n${val}` : val;
     box.dispatchEvent(new Event("input", { bubbles: true }));
     return true;
   },

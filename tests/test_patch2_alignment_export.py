@@ -72,5 +72,43 @@ class TestPatch2AlignmentExport(unittest.TestCase):
         self.assertIn("file.export_alignment_graphic", grouped)
 
 
+    def test_conservation_shading_uses_variable_color_scheme_not_uniform(self) -> None:
+        recs = [
+            SequenceRecord.from_str("P1", "ACDEFGHIKLMNPQRSTVWY"),
+            SequenceRecord.from_str("P2", "ACDEFGHIKLMNPQRSTVWY"),
+            SequenceRecord.from_str("P3", "ACDEFGHIKLMNPQRSTVWY"),
+        ]
+        opts = AlignmentGraphicOptions(
+            seq_type="AA",
+            shade_mode="Conservation",
+            consensus_threshold=0.50,
+            blocks_per_line=None,
+        )
+        pages = render_alignment_graphic_svg_pages(recs, options=opts, page=PageSetup("US Letter", "landscape"))
+        root = ET.fromstring(pages[0])
+        fills = {el.attrib.get("fill", "").lower() for el in root.iter() if el.tag.endswith("rect")}
+        fills.discard("#ffffff")
+        # Variable residue colors from ClustalX/Chemical scheme (not a single uniform shade)
+        self.assertGreaterEqual(len(fills), 4, f"Expected variable conservation colors, got {fills}")
+
+    def test_dynamic_blocks_per_line_scales_with_font_size(self) -> None:
+        recs = [SequenceRecord.from_str("S1", "ACGT" * 30)]  # 120 cols
+        small_svg = render_alignment_graphic_svg_pages(
+            recs,
+            options=AlignmentGraphicOptions(font_size=7.0, blocks_per_line=None),
+            page=PageSetup("US Letter", "landscape"),
+        )[0]
+        large_svg = render_alignment_graphic_svg_pages(
+            recs,
+            options=AlignmentGraphicOptions(font_size=14.0, blocks_per_line=None),
+            page=PageSetup("US Letter", "landscape"),
+        )[0]
+        # Smaller font fits more 10-bp blocks per line -> fewer wrapped ruler lines
+        self.assertGreater(large_svg.count("Consensus"), small_svg.count("Consensus"))
+
+    def test_main_window_passes_selected_indices_to_alignment_export(self) -> None:
+        mw_src = (Path(__file__).resolve().parents[1] / "src/pybioedit/ui_qt/main_window.py").read_text(encoding="utf-8")
+        self.assertIn("selected_indices=self._target_rows()", mw_src)
+
 if __name__ == "__main__":
     unittest.main()

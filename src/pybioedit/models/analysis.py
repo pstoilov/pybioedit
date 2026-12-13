@@ -435,3 +435,39 @@ def compute_conservation_scores(records: list[SequenceRecord]) -> list[int]:
         scores.append(conserved_count)
 
     return scores
+
+
+_NUC_BASES = set("ACGTUNRYWSMKBDHV")
+_UNAMBIGUOUS_AA = set("EFILPQ*")
+
+
+def infer_sequence_type(records: list[SequenceRecord]) -> str:
+    """Infer whether `records` represent `"DNA"` or `"AA"` (protein) sequences.
+
+    Honors explicit `molecule_type` metadata when present (`"PROTEIN"`/`"AA"` vs `"DNA"`/`"RNA"`),
+    and otherwise inspects ungapped residue composition.
+    """
+    if not records:
+        return "DNA"
+
+    for rec in records:
+        mt = (getattr(rec, "molecule_type", "") or "").strip().upper()
+        if mt in ("PROTEIN", "AA", "PEPTIDE"):
+            return "AA"
+
+    total = 0
+    nuc_like = 0
+    for rec in records[:25]:
+        for ch in rec.seq[:1000]:
+            up = ch.upper()
+            if up.isspace() or up in ("-", "."):
+                continue
+            if up in _UNAMBIGUOUS_AA:
+                return "AA"
+            total += 1
+            if up in _NUC_BASES:
+                nuc_like += 1
+
+    if total == 0:
+        return "DNA"
+    return "DNA" if (nuc_like / total) >= 0.85 else "AA"

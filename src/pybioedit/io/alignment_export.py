@@ -44,7 +44,7 @@ class AlignmentGraphicOptions:
     consensus_threshold: float = 0.70
     reference_row: int | None = None
     block_size: int = 10
-    blocks_per_line: int = 6  # 60 alignment columns per line by default
+    blocks_per_line: int | None = None  # None = dynamically fill page width
     font_size: float = 9.0
     font_family: str = "Courier New"
     show_ruler: bool = True
@@ -57,7 +57,7 @@ class AlignmentGraphicOptions:
     @property
     def cols_per_line(self) -> int:
         bs = max(5, int(self.block_size))
-        bpl = max(1, int(self.blocks_per_line))
+        bpl = max(1, int(self.blocks_per_line or 6))
         return bs * bpl
 
 
@@ -103,6 +103,29 @@ def _column_residue_frequencies(records: list[SequenceRecord], max_cols: int) ->
     return freqs
 
 
+
+def _blend_hex(bg_hex: str, fg_hex: str, alpha: float) -> str:
+    """Blend `fg_hex` over `bg_hex` with weight `alpha` in [0, 1]."""
+    def _parse(h: str) -> tuple[int, int, int]:
+        s = (h or "").strip().lstrip("#")
+        if len(s) == 3:
+            s = "".join(c * 2 for c in s)
+        if len(s) != 6:
+            return (255, 255, 255)
+        try:
+            return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        except ValueError:
+            return (255, 255, 255)
+
+    a = max(0.0, min(1.0, float(alpha)))
+    r0, g0, b0 = _parse(bg_hex)
+    r1, g1, b1 = _parse(fg_hex)
+    r = int(round(r0 * (1.0 - a) + r1 * a))
+    g = int(round(g0 * (1.0 - a) + g1 * a))
+    b = int(round(b0 * (1.0 - a) + b1 * a))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
 def _resolve_cell_style(
     ch: str,
     col_idx: int,
@@ -135,12 +158,17 @@ def _resolve_cell_style(
         return up, bg, fg
 
     if mode == "Conservation":
-        if cons_score < options.consensus_threshold:
-            return up, "#ffffff", "#263238"
-        b = identity_gradient_bin(cons_score, options.consensus_threshold, num_bins=4)
-        idx = max(0, min(len(_CONSERVATION_SHADE_RAMP) - 1, b))
-        bg, fg = _CONSERVATION_SHADE_RAMP[idx]
-        return up, bg, fg
+        min_score = float(options.consensus_threshold) * 10.0
+        if cons_score >= min_score and cons_score > 0:
+            base_bg, base_fg = palette.get(up, ("#ffffff", "#263238"))
+            tint_hex = base_bg if base_bg.lower() != "#ffffff" else base_fg
+            if tint_hex.lower() in ("#ffffff", "#263238", "#000000", "#1b2631"):
+                tint_hex = "#f9a825"
+            alpha = max(0.20, min(1.0, float(cons_score) / 11.0))
+            blended_bg = _blend_hex("#ffffff", tint_hex, alpha)
+            fg = "#ffffff" if (base_bg.lower() == "#ffffff" and alpha >= 0.65) else (base_fg if alpha >= 0.55 else "#263238")
+            return up, blended_bg, fg
+        return up, "#ffffff", "#263238"
 
     # Default: "Color"
     bg, fg = palette.get(up, ("#ffffff", "#1b2631"))
@@ -182,7 +210,7 @@ def render_alignment_graphic_svg_pages(
     if ref_idx is not None and not (0 <= ref_idx < len(records)):
         ref_idx = None
 
-    if opts.seq_type.upper() == "PROTEIN":
+    if opts.seq_type.upper() in ("PROTEIN", "AA"):
         palette = opts.aa_colors or AA_COLOR_SCHEMES["ClustalX / Chemical"]
     else:
         palette = opts.nuc_colors or NUC_COLOR_SCHEMES["ABI Sanger"]
@@ -201,10 +229,13 @@ def render_alignment_graphic_svg_pages(
     usable_w = max(120.0, page_w - left_m - right_m)
     seq_area_w = max(60.0, usable_w - name_col_w - (2.0 * pos_col_w if opts.show_seq_positions else 0.0) - 8.0)
 
-    # Fit blocks_per_line to page width while honoring user preference as upper bound
+    # Dynamically fit 10-residue blocks to fill the page width (or cap at explicit blocks_per_line)
     one_block_w = block_size * char_w + block_gap
     max_fit_blocks = max(1, int((seq_area_w + block_gap) // one_block_w))
-    blocks_per_line = max(1, min(int(opts.blocks_per_line), max_fit_blocks))
+    if opts.blocks_per_line is None:
+        blocks_per_line = max_fit_blocks
+    else:
+        blocks_per_line = max(1, min(int(opts.blocks_per_line), max_fit_blocks))
     cols_per_line = blocks_per_line * block_size
 
     # Height of one wrapped alignment block

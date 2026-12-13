@@ -101,13 +101,17 @@ class QtAlignmentPrintExportWindow(QMainWindow):
         consensus_threshold: float = 0.70,
         reference_row: int | None = None,
         preferences: UserPreferences | None = None,
+        selected_indices: list[int] | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Export Alignment Graphic (SVG / PDF / PNG)")
         self.resize(1040, 720)
 
-        self._records = records
+        self._all_records = list(records)
+        valid_sel = [i for i in (selected_indices or []) if 0 <= i < len(self._all_records)]
+        self._selected_indices = valid_sel
+        self._records = [self._all_records[i] for i in valid_sel] if valid_sel else list(self._all_records)
         self._prefs = preferences or UserPreferences()
         self._pages: list[str] = []
         self._current_page: int = 0
@@ -142,7 +146,7 @@ class QtAlignmentPrintExportWindow(QMainWindow):
 
         self.seq_type_cb = QComboBox(box)
         self.seq_type_cb.addItems(["DNA", "PROTEIN"])
-        self.seq_type_cb.setCurrentText("PROTEIN" if seq_type.upper() == "PROTEIN" else "DNA")
+        self.seq_type_cb.setCurrentText("PROTEIN" if seq_type.upper() in ("PROTEIN", "AA") else "DNA")
         form.addRow("Sequence Type:", self.seq_type_cb)
 
         self.shade_cb = QComboBox(box)
@@ -165,18 +169,30 @@ class QtAlignmentPrintExportWindow(QMainWindow):
         self.thresh_sb.setValue(float(consensus_threshold))
         form.addRow("Threshold:", self.thresh_sb)
 
-        self.blocks_sb = QSpinBox(box)
-        self.blocks_sb.setRange(1, 15)
-        self.blocks_sb.setValue(6)
-        self.blocks_sb.setSuffix(" × 10 cols")
-        form.addRow("Blocks / Line:", self.blocks_sb)
-
+        font_row = QHBoxLayout()
+        btn_sz_dn = QPushButton("Size -", box)
+        btn_sz_up = QPushButton("Size +", box)
         self.font_sb = QDoubleSpinBox(box)
-        self.font_sb.setRange(6.0, 16.0)
+        self.font_sb.setRange(5.0, 18.0)
         self.font_sb.setSingleStep(0.5)
         self.font_sb.setValue(9.0)
         self.font_sb.setSuffix(" pt")
-        form.addRow("Font Size:", self.font_sb)
+        btn_sz_dn.clicked.connect(lambda: self.adjust_size(-1.0))
+        btn_sz_up.clicked.connect(lambda: self.adjust_size(1.0))
+        font_row.addWidget(btn_sz_dn)
+        font_row.addWidget(self.font_sb, stretch=1)
+        font_row.addWidget(btn_sz_up)
+        form.addRow("Font Size:", font_row)
+
+        self.selected_only_chk = QCheckBox(
+            f"Selected sequences only ({len(self._selected_indices)} of {len(self._all_records)})"
+            if self._selected_indices
+            else "Selected sequences only",
+            box,
+        )
+        self.selected_only_chk.setChecked(bool(self._selected_indices))
+        self.selected_only_chk.setEnabled(bool(self._selected_indices))
+        form.addRow("", self.selected_only_chk)
 
         self.ruler_chk = QCheckBox("Show alignment position ruler", box)
         self.ruler_chk.setChecked(True)
@@ -241,7 +257,7 @@ class QtAlignmentPrintExportWindow(QMainWindow):
             self.shade_cb.currentIndexChanged,
             self.ref_cb.currentIndexChanged,
             self.thresh_sb.valueChanged,
-            self.blocks_sb.valueChanged,
+            self.selected_only_chk.toggled,
             self.font_sb.valueChanged,
             self.ruler_chk.toggled,
             self.pos_chk.toggled,
@@ -257,6 +273,14 @@ class QtAlignmentPrintExportWindow(QMainWindow):
             orientation=str(self.orient_cb.currentData() or "landscape"),
         )
 
+    def adjust_size(self, delta: float) -> None:
+        self.font_sb.setValue(max(5.0, min(18.0, float(self.font_sb.value()) + float(delta))))
+
+    def active_records(self) -> list[SequenceRecord]:
+        if self.selected_only_chk.isChecked() and self._selected_indices:
+            return [self._all_records[i] for i in self._selected_indices]
+        return list(self._all_records)
+
     def build_options(self) -> AlignmentGraphicOptions:
         return AlignmentGraphicOptions(
             seq_type=self.seq_type_cb.currentText(),
@@ -264,7 +288,7 @@ class QtAlignmentPrintExportWindow(QMainWindow):
             consensus_threshold=float(self.thresh_sb.value()),
             reference_row=self.ref_cb.currentData(),
             block_size=10,
-            blocks_per_line=int(self.blocks_sb.value()),
+            blocks_per_line=None,
             font_size=float(self.font_sb.value()),
             font_family=self._prefs.font_family or "Courier New",
             show_ruler=bool(self.ruler_chk.isChecked()),
@@ -276,6 +300,7 @@ class QtAlignmentPrintExportWindow(QMainWindow):
         )
 
     def refresh_preview(self) -> None:
+        self._records = self.active_records()
         self._pages = render_alignment_graphic_svg_pages(
             self._records,
             options=self.build_options(),

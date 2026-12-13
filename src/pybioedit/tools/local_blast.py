@@ -44,6 +44,7 @@ class BlastHspDetail:
     qseq: str = ""
     midline: str = ""
     hseq: str = ""
+    hit_len: int = 0
 
     @property
     def subject_start(self) -> int:
@@ -81,6 +82,10 @@ def parse_blast_xml_hsp_details(
             hit_id = (hit.findtext("Hit_id") or "").strip()
             hit_def = (hit.findtext("Hit_def") or hit_id or "Hit").strip()
             hit_acc = (hit.findtext("Hit_accession") or hit_id or "Hit").strip()
+            try:
+                hit_len = int(hit.findtext("Hit_len") or "0")
+            except ValueError:
+                hit_len = 0
 
             for hsp in hit.findall("./Hit_hsps/Hsp"):
                 try:
@@ -130,6 +135,7 @@ def parse_blast_xml_hsp_details(
                         qseq=qseq,
                         midline=midline,
                         hseq=hseq,
+                        hit_len=hit_len,
                     )
                 )
 
@@ -159,6 +165,10 @@ def parse_blast_xml_hits(
             hit_id = (hit.findtext("Hit_id") or "").strip()
             hit_def = (hit.findtext("Hit_def") or hit_id or "Hit").strip()
             hit_acc = (hit.findtext("Hit_accession") or hit_id or "Hit").strip()
+            try:
+                hit_len = int(hit.findtext("Hit_len") or "0")
+            except ValueError:
+                hit_len = 0
             short_title = hit_def.split()[0] if hit_def else hit_acc
 
             for hsp in hit.findall("./Hit_hsps/Hsp"):
@@ -210,6 +220,7 @@ def parse_blast_xml_hits(
                     (
                         query_name,
                         short_title,
+                        hit_len if hit_len > 0 else "-",
                         f"{s_1}..{e_1}",
                         strand,
                         f"{pct_id:.1f}%",
@@ -375,6 +386,7 @@ class LocalBlastTool(BaseLocalTool):
             columns=[
                 "Query",
                 "Subject",
+                "Subj Len",
                 "Query Span",
                 "Strand",
                 "Identity",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+import xml.etree.ElementTree as ET
 from typing import Callable
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -54,6 +55,46 @@ def parse_qblast_rid_info(html_or_text: str) -> tuple[str | None, int]:
 def parse_qblast_status(status_text: str) -> str:
     m = re.search(r"Status\s*=\s*(WAITING|READY|FAILED|UNKNOWN)", status_text, flags=re.I)
     return m.group(1).upper() if m else "UNKNOWN"
+
+
+
+def filter_blast_xml_by_accessions(
+    xml_text: str,
+    selected_accessions: list[str] | set[str] | None,
+) -> str:
+    """Filter a BLAST XML document to retain only `<Hit>` elements matching `selected_accessions`.
+
+    Matches against `<Hit_accession>`, `<Hit_id>`, or version-stripped accessions (case-insensitive).
+    Returns `xml_text` unchanged if `selected_accessions` is empty or None.
+    """
+    if not xml_text or not selected_accessions:
+        return xml_text
+    wanted_raw = {str(a).strip().upper() for a in selected_accessions if str(a).strip()}
+    if not wanted_raw:
+        return xml_text
+    wanted_base = {a.split(".")[0] for a in wanted_raw}
+
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return xml_text
+
+    for iter_hits in root.findall(".//Iteration_hits"):
+        for hit in list(iter_hits.findall("./Hit")):
+            hit_acc = (hit.findtext("Hit_accession") or "").strip().upper()
+            hit_id = (hit.findtext("Hit_id") or "").strip().upper()
+            hit_base = hit_acc.split(".")[0] if hit_acc else ""
+            tokens = {hit_acc, hit_base, hit_id}
+            # Also check pipe-delimited tokens in Hit_id (e.g. gi|123|ref|NM_000546.6|)
+            for part in hit_id.split("|"):
+                p = part.strip()
+                if p:
+                    tokens.add(p)
+                    tokens.add(p.split(".")[0])
+            if not (tokens & wanted_raw or tokens & wanted_base):
+                iter_hits.remove(hit)
+
+    return ET.tostring(root, encoding="unicode")
 
 
 class NcbiBlastOnlineTool(BaseToolPlugin):
@@ -201,6 +242,9 @@ class NcbiBlastOnlineTool(BaseToolPlugin):
                     "Try again or switch database (e.g. core_nt / nt)."
                 )
         else:
+            sel_accs = spec.params.get("selected_accessions")
+            if sel_accs:
+                xml_resp = filter_blast_xml_by_accessions(xml_resp, sel_accs)
             ann_map, rows = parse_blast_xml_hits(
                 xml_resp, max_evalue=evalue, min_identity_pct=min_id
             )
@@ -213,6 +257,7 @@ class NcbiBlastOnlineTool(BaseToolPlugin):
             columns=[
                 "Query",
                 "Subject",
+                "Subj Len",
                 "Query Span",
                 "Strand",
                 "Identity",
@@ -260,18 +305,30 @@ def _efetch_db_and_rettype(program: str) -> tuple[str, str]:
     return "nuccore", "gbwithparts"
 
 
+MAX_FULL_SUBJECT_FETCH_LEN = 250_000
+DEFAULT_SUBJECT_FLANK_BP = 5_000
+
+
 def fetch_ncbi_subject_record(
     hsp: BlastHspDetail,
     program: str = "blastn",
     prefs: UserPreferences | None = None,
     requester: HttpRequester | None = None,
     extra_hsps: list[BlastHspDetail] | None = None,
+    max_full_len: int = MAX_FULL_SUBJECT_FETCH_LEN,
+    flank_bp: int = DEFAULT_SUBJECT_FLANK_BP,
 ) -> SequenceRecord:
-    """Retrieve an annotated subject sequence from NCBI EFetch and annotate BLAST hit span(s)."""
+    """Retrieve an annotated subject sequence from NCBI EFetch and annotate BLAST hit span(s).
+
+    For very large genomic subjects (`hit_len > max_full_len`), automatically fetches a
+    flanked subregion (`seq_start`..`seq_stop`) around the HSP span(s) so PyBioEdit does
+    not hang downloading multi-megabase chromosome GenBank files.
+    """
     accession = (hsp.hit_accession or hsp.hit_id or "").strip()
     if not accession:
         raise ValueError("Selected BLAST hit does not have a valid subject accession.")
 
+    all_hsps = [hsp] + list(extra_hsps or [])
     db, rettype = _efetch_db_and_rettype(program)
     params: dict[str, str] = {
         "db": db,
@@ -279,6 +336,18 @@ def fetch_ncbi_subject_record(
         "rettype": rettype,
         "retmode": "text",
     }
+
+    region_offset = 0
+    hit_len = max((int(getattr(item, "hit_len", 0) or 0) for item in all_hsps), default=0)
+    if db == "nuccore" and hit_len > max_full_len:
+        min_s = min(item.subject_start for item in all_hsps)
+        max_e = max(item.subject_end for item in all_hsps)
+        seq_start = max(1, min_s - max(0, int(flank_bp)))
+        seq_stop = min(hit_len, max_e + max(0, int(flank_bp)))
+        params["seq_start"] = str(seq_start)
+        params["seq_stop"] = str(seq_stop)
+        region_offset = seq_start - 1
+
     if prefs is not None:
         if prefs.ncbi_email:
             params["email"] = prefs.ncbi_email
@@ -288,7 +357,7 @@ def fetch_ncbi_subject_record(
     verify_ssl = prefs.verify_ssl if prefs is not None else True
     req_fn = requester or _make_http_requester(verify_ssl=verify_ssl)
     url = f"{NCBI_EFETCH_URL}?{urlencode(params)}"
-    gb_text = req_fn(url, None, 60.0)
+    gb_text = req_fn(url, None, 30.0)
 
     records = parse_genbank(gb_text)
     if not records:
@@ -297,9 +366,12 @@ def fetch_ncbi_subject_record(
         )
 
     rec = records[0]
-    all_hsps = [hsp] + list(extra_hsps or [])
     for idx, item in enumerate(all_hsps):
-        rec.annotations.append(build_blast_hit_subject_annotation(item, color_idx=idx))
+        ann = build_blast_hit_subject_annotation(item, color_idx=idx)
+        if region_offset > 0:
+            ann.start = max(1, ann.start - region_offset)
+            ann.end = max(ann.start, ann.end - region_offset)
+        rec.annotations.append(ann)
     return rec
 
 
