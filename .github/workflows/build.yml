@@ -24,9 +24,9 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
@@ -62,7 +62,7 @@ jobs:
       # --- Cached MUSCLE v5.3 binary ---
       - name: Cache MUSCLE v5.3 binary
         id: cache-muscle
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: src/pybioedit/bin
           key: muscle-v5.3-${{ runner.os }}
@@ -176,7 +176,7 @@ jobs:
 
       - name: Upload artifact (Linux)
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PyBioEdit-Linux-Ubuntu-x86_64
           path: dist/PyBioEdit-Linux-Ubuntu-x86_64
@@ -187,21 +187,21 @@ jobs:
 
       - name: Upload artifact (Browser Extensions)
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PyBioEdit-Browser-Extensions
           path: dist-ext/*
 
       - name: Upload artifact (Windows)
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PyBioEdit-Windows-x64
           path: dist/PyBioEdit
 
       - name: Upload artifact (macOS)
         if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PyBioEdit-macOS-arm64
           path: dist/PyBioEdit.app
@@ -213,7 +213,7 @@ jobs:
       image: registry.opensuse.org/opensuse/leap:latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install openSUSE Leap Python, GUI & build dependencies
         run: |
@@ -240,7 +240,7 @@ jobs:
 
       - name: Cache MUSCLE v5.3 binary
         id: cache-muscle
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: src/pybioedit/bin
           key: muscle-v5.3-Linux
@@ -267,7 +267,7 @@ jobs:
           mv dist/PyBioEdit dist/PyBioEdit-Linux-openSUSE-x86_64
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PyBioEdit-openSUSE-Leap
           path: dist/PyBioEdit-Linux-openSUSE-x86_64
@@ -280,10 +280,10 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Download all build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: raw-artifacts
 
