@@ -16,6 +16,19 @@ Reverse-chronological engineering log capturing major changes, bug root causes, 
 
 ---
 
+## 2026-12-15 — Main Window Drag-and-Drop Support
+* **Goal:** Enable file drag-and-drop onto `QtMainWindow`.
+* **Changes / Patches:**
+  * Enabled `self.setAcceptDrops(True)` and added `dragEnterEvent()`, `dropEvent()`, and `_handle_dropped_paths()` to `QtMainWindow` (`src/pybioedit/ui_qt/main_window.py`) to append dropped sequence files into the target window and open dropped `.ab1`/`.abi`/`.scf` files in `QtChromatogramWindow`.
+  * Added `tests/test_drag_and_drop.py` and updated `docs/dev/BEHAVIOR_SPEC.md`, `docs/dev/MODULE_INDEX.md`, and `CHANGELOG.md`.
+
+## 2026-12-15 — Reuse-If-Empty Window Behavior
+* **Goal:** Avoid leaving an orphaned blank startup window when opening files, browser-connector imports, or tool/aligner/contig results.
+* **Changes / Patches:**
+  * Added `_is_empty_window()` and `open_records_or_reuse()` to `QtMainWindow` (`src/pybioedit/ui_qt/main_window.py`) checking empty records, `current_file is None`, empty `undo_stack`, and clean dirty state.
+  * Wired `open_records_or_reuse()` into `open_file`, `_launch_tool_runner` (Browser Connector imports), `run_tool_dialog`, `open_primer3_dialog`, `_run_aligner`, `open_contig_assembler`, and `open_sorted_six_frame`, leaving `new_alignment_window`, `import_sequences`, append callbacks, and trace windows unchanged.
+  * Added `tests/test_reuse_empty_window.py` and updated `docs/dev/BEHAVIOR_SPEC.md`, `docs/dev/MODULE_INDEX.md`, and `CHANGELOG.md`.
+
 ## 2026-12-13 — Patch C: Browser Extension Replace/Append Injection & Selected BLAST Hits Import
 * **Goal:** Support Replace vs. Append sequence injection on multi-FASTA web forms and import only checked alignments from NCBI BLAST result pages.
 * **Changes / Patches:**

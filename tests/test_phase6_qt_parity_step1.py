@@ -53,6 +53,7 @@ class TestQtParityStep1(unittest.TestCase):
         self.assertEqual(win.controller.records[0].name, "A_seq")
         win.canvas.shade_mode = "Dots"
         win.canvas.viewport().update()
+        win.controller.mark_clean()
         win.close()
         self.assertIsNotNone(app)
 

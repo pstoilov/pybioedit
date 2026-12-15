@@ -16,11 +16,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 * **Developer Documentation Suite:** Added `docs/dev/` (`PROJECT_STATE.md`, `MODULE_INDEX.md`, `BEHAVIOR_SPEC.md`, `DECISIONS.md`, `SESSION_LOG.md`, `RELEASE_AND_CI.md`) and `scripts/generate_module_index.py`.
 
 ### Changed
+* **Reuse-If-Empty Window:** Opening files, Browser Connector imports, tool results, aligner outputs, and contig assemblies now reuse an untouched empty window in place instead of spawning a second window.
 * **Inline Sequence Renaming:** Slow double-clicking a selected sequence name or choosing **Rename Sequence...** now edits the name inline in the sequence pane.
 * **Unsaved Changes Confirmation:** Closing a modified alignment or sequence editor window now prompts **Save**, **Ignore**, or **Cancel**.
 * **Retired Standalone Online BLAST & UCSC UI:** Removed standalone menu/toolbar entries for Online BLAST and UCSC Genome Browser; both workflows remain supported via the PyBioEdit Browser Connector extension.
 
 ### Fixed
+* **Main Window Drag-and-Drop:** Enabled `setAcceptDrops(True)` and implemented `dragEnterEvent` / `dropEvent` on `QtMainWindow` so dropping sequence files appends them to the target window and dropping `.ab1`/`.abi`/`.scf` files opens the Sanger Trace Viewer.
 * **Alignment Graphics Export:** Fixed Conservation shading to use variable color-scheme shading matching the main window, added `Size -`/`Size +` font controls, made 10-residue blocks dynamically fill page width, and defaulted export to selected sequences only.
 * **RNAfold DNA/RNA Preservation:** Stopped converting `T` to `U` in `sanitize_rna_sequence()` so users can fold unaltered DNA or RNA sequences.
 * **BLAST Subject Retrieval Hang:** Automatically fetches a flanked `seq_start`..`seq_stop` subregion (±5 kb) for genomic subjects >250 kb instead of downloading multi-megabase chromosome GenBank files.

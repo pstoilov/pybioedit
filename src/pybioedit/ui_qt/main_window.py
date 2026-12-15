@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -190,6 +190,7 @@ class QtMainWindow(QMainWindow):
 
         self.resize(1180, 700)
         self._update_title()
+        self.setAcceptDrops(True)
         self.statusBar().showMessage("PyBioEdit (PySide6) ready")
 
     def _shortcut(self, action_id: str) -> QKeySequence:
@@ -505,6 +506,121 @@ class QtMainWindow(QMainWindow):
         self.canvas.viewport().update()
         self._update_title()
 
+    @staticmethod
+    def _mime_has_file_uris(md) -> bool:
+        """Return True if QMimeData advertises file URLs or Wayland `text/uri-list`."""
+        if md is None:
+            return False
+        if md.hasUrls():
+            return True
+        if md.hasFormat("text/uri-list") or md.hasFormat("application/x-kde4-urilist"):
+            return True
+        return False
+
+    @staticmethod
+    def _extract_local_paths_from_mime(md) -> list[str]:
+        """Extract local file paths from QMimeData, with fallback to raw `text/uri-list` for Wayland."""
+        if md is None:
+            return []
+        paths: list[str] = []
+        if md.hasUrls():
+            for u in md.urls():
+                if u.isLocalFile():
+                    p = u.toLocalFile()
+                    if p and p not in paths:
+                        paths.append(p)
+        if not paths and md.hasFormat("text/uri-list"):
+            raw = bytes(md.data("text/uri-list")).decode("utf-8", errors="replace")
+            for line in raw.splitlines():
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                u = QUrl(s)
+                p = u.toLocalFile() if u.isLocalFile() else (s if os.path.isfile(s) else "")
+                if p and p not in paths:
+                    paths.append(p)
+        if not paths and md.hasText():
+            for line in (md.text() or "").splitlines():
+                s = line.strip()
+                if s.startswith("file://"):
+                    p = QUrl(s).toLocalFile()
+                    if p and p not in paths:
+                        paths.append(p)
+        return paths
+
+    def dragEnterEvent(self, event) -> None:
+        if self._mime_has_file_uris(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if self._mime_has_file_uris(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dropEvent(self, event) -> None:
+        paths = self._extract_local_paths_from_mime(event.mimeData())
+        if not paths:
+            event.ignore()
+            return
+        self._handle_dropped_paths(paths)
+        event.acceptProposedAction()
+
+    def _handle_dropped_paths(self, paths: list[str]) -> None:
+        """Append dropped sequence files to this window (or open Sanger trace files in Trace Viewer)."""
+        trace_exts = {".ab1", ".abi", ".scf"}
+        appended_records: list[SequenceRecord] = []
+        opened_traces = 0
+        errors: list[str] = []
+
+        for path in paths:
+            if not os.path.isfile(path):
+                continue
+            ext = Path(path).suffix.lower()
+            if ext in trace_exts:
+                try:
+                    from .trace_window import QtChromatogramWindow
+
+                    chrom = load_chromatogram_file(path)
+                    win = QtChromatogramWindow(
+                        chrom,
+                        preferences=self.preferences,
+                        on_send_to_alignment=self._append_from_trace,
+                        parent=self,
+                    )
+                    win.show()
+                    self._child_windows.append(win)
+                    opened_traces += 1
+                except Exception as exc:
+                    errors.append(f"{os.path.basename(path)}: {exc}")
+            else:
+                try:
+                    recs = read_sequence_file(path)
+                    if recs:
+                        appended_records.extend(recs)
+                except Exception as exc:
+                    errors.append(f"{os.path.basename(path)}: {exc}")
+
+        if appended_records:
+            was_empty = len(self.controller.records) == 0
+            self.controller.push_undo()
+            self.controller.records.extend(appended_records)
+            if was_empty:
+                self._apply_detected_seq_type(self.controller.records)
+            self._refresh_canvas()
+
+        parts: list[str] = []
+        if appended_records:
+            parts.append(f"Appended {len(appended_records)} sequence(s)")
+        if opened_traces:
+            parts.append(f"Opened {opened_traces} trace file(s)")
+        if parts:
+            self.statusBar().showMessage("; ".join(parts))
+        if errors:
+            QMessageBox.warning(self, "Drop Error", "\n".join(errors))
+
     def closeEvent(self, event) -> None:
         if getattr(self.controller, "is_dirty", False):
             doc_name = os.path.basename(self.current_file) if self.current_file else "Untitled"
@@ -573,6 +689,48 @@ class QtMainWindow(QMainWindow):
         menu.exec(global_pos)
 
     # --- File actions ---
+    def _is_empty_window(self) -> bool:
+        """Return True if this window is untouched and empty (safe to reuse in place)."""
+        return (
+            not self.controller.records
+            and self.current_file is None
+            and not self.controller.undo_stack
+            and not getattr(self.controller, "is_dirty", False)
+        )
+
+    def open_records_or_reuse(
+        self,
+        records: list[SequenceRecord],
+        current_file: str | None = None,
+        status_message: str | None = None,
+    ) -> "QtMainWindow":
+        """Load `records` in place if this window is empty and untouched; otherwise open a new window."""
+        if self._is_empty_window():
+            self.controller.records = [r.clone() for r in records]
+            self.controller.undo_stack.clear()
+            self.controller.redo_stack.clear()
+            self.controller.cursor_row = 0
+            self.controller.cursor_col = 0
+            self.controller.selected_rows = {0} if self.controller.records else set()
+            self.controller.block_selection = None
+            self.controller.block_drag_anchor = None
+            self.controller.reference_row = None
+            if hasattr(self.controller, "mark_clean"):
+                self.controller.mark_clean()
+            self.current_file = current_file
+            self._apply_detected_seq_type(self.controller.records)
+            self._refresh_canvas()
+            if status_message:
+                self.statusBar().showMessage(status_message)
+            return self
+
+        win = QtMainWindow(records=records, current_file=current_file, preferences=self.preferences)
+        win.show()
+        self._child_windows.append(win)
+        if status_message:
+            self.statusBar().showMessage(status_message)
+        return win
+
     def new_alignment_window(self) -> None:
         win = QtMainWindow(records=[], current_file=None, preferences=self.preferences)
         win.show()
@@ -592,12 +750,13 @@ class QtMainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Open Error", str(exc))
             return
-        win = QtMainWindow(records=recs, current_file=path, preferences=self.preferences)
-        win.show()
-        self._child_windows.append(win)
-        self.statusBar().showMessage(
-            f"Opened {len(recs)} sequence(s) from {os.path.basename(path)} in new window"
+        reused = self._is_empty_window()
+        msg = (
+            f"Opened {len(recs)} sequence(s) from {os.path.basename(path)}"
+            if reused
+            else f"Opened {len(recs)} sequence(s) from {os.path.basename(path)} in new window"
         )
+        self.open_records_or_reuse(recs, current_file=path, status_message=msg)
 
     def import_sequences(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -1169,9 +1328,7 @@ class QtMainWindow(QMainWindow):
         mode, custom, min_nt = opt_dlg.result_options
 
         def _open_new(recs: list[SequenceRecord], title: str) -> None:
-            win = QtMainWindow(records=recs, current_file=title, preferences=self.preferences)
-            win.show()
-            self._child_windows.append(win)
+            self.open_records_or_reuse(recs, current_file=title)
 
         def _annotate(anns) -> None:
             self.controller.push_undo()
@@ -1252,14 +1409,17 @@ class QtMainWindow(QMainWindow):
 
         def _done() -> None:
             if worker.aligned_records:
-                win = QtMainWindow(
-                    records=worker.aligned_records,
-                    current_file=f"{tool_name}_alignment",
-                    preferences=self.preferences,
+                reused = self._is_empty_window()
+                msg = (
+                    f"{tool_name} alignment loaded."
+                    if reused
+                    else f"{tool_name} alignment opened in new window."
                 )
-                win.show()
-                self._child_windows.append(win)
-                self.statusBar().showMessage(f"{tool_name} alignment opened in new window.")
+                self.open_records_or_reuse(
+                    worker.aligned_records,
+                    current_file=f"{tool_name}_alignment",
+                    status_message=msg,
+                )
 
         worker.finished_ok.connect(_done)
         worker.failed.connect(lambda msg: QMessageBox.critical(self, f"{tool_name} Error", msg))
@@ -1314,9 +1474,7 @@ class QtMainWindow(QMainWindow):
             self.canvas.viewport().update()
 
         def _open_new(recs: list[SequenceRecord], win_title: str) -> None:
-            win = QtMainWindow(records=recs, current_file=win_title, preferences=self.preferences)
-            win.show()
-            self._child_windows.append(win)
+            self.open_records_or_reuse(recs, current_file=win_title)
 
         def _append(recs: list[SequenceRecord]) -> None:
             self.controller.push_undo()
@@ -1404,9 +1562,7 @@ class QtMainWindow(QMainWindow):
         from .contig_dialog import QtContigAssemblyDialog
 
         def _open_new(recs: list[SequenceRecord], title: str) -> None:
-            win = QtMainWindow(records=recs, current_file=title, preferences=self.preferences)
-            win.show()
-            self._child_windows.append(win)
+            self.open_records_or_reuse(recs, current_file=title)
 
         dlg = QtContigAssemblyDialog(
             initial_reads=self.controller.records,
@@ -1444,9 +1600,7 @@ class QtMainWindow(QMainWindow):
             self.canvas.viewport().update()
 
         def _open_new(recs: list[SequenceRecord], win_title: str) -> None:
-            win = QtMainWindow(records=recs, current_file=win_title, preferences=self.preferences)
-            win.show()
-            self._child_windows.append(win)
+            self.open_records_or_reuse(recs, current_file=win_title)
 
         def _append(recs: list[SequenceRecord]) -> None:
             self.controller.push_undo()
@@ -1485,9 +1639,7 @@ class QtMainWindow(QMainWindow):
             self.canvas.viewport().update()
 
         def _open_new(recs: list[SequenceRecord], win_title: str) -> None:
-            win = QtMainWindow(records=recs, current_file=win_title, preferences=self.preferences)
-            win.show()
-            self._child_windows.append(win)
+            self.open_records_or_reuse(recs, current_file=win_title)
 
         def _append(recs: list[SequenceRecord]) -> None:
             self.controller.push_undo()

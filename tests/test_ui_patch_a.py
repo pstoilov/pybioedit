@@ -83,7 +83,7 @@ class TestUiPatchA(unittest.TestCase):
         ac_src = (repo_root / "src/pybioedit/ui_qt/alignment_canvas.py").read_text(encoding="utf-8")
         pd_src = (repo_root / "src/pybioedit/ui_qt/preferences_dialog.py").read_text(encoding="utf-8")
 
-        self.assertIn("win = QtMainWindow(records=recs, current_file=path, preferences=self.preferences)", mw_src)
+        self.assertIn("self.open_records_or_reuse(recs, current_file=path", mw_src)
         self.assertIn("self._refresh_shortcuts()", mw_src)
         self.assertIn("Degap Selected Sequence(s)", mw_src)
         self.assertIn("if mods & Qt.KeyboardModifier.ShiftModifier:", ac_src)
