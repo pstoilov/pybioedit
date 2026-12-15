@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -478,17 +480,52 @@ class QtChromatogramWindow(QMainWindow):
         self._on_send_to_alignment = on_send_to_alignment
         self._reference_records = list(reference_records or [])
         self._icon_actions: list[tuple[str, QAction]] = []
+        self._is_dirty: bool = False
 
         self.canvas = _QtTraceCanvas(self.controller, preferences=self.preferences, parent=self)
         self.setCentralWidget(self.canvas)
         self.canvas.status_changed.connect(self.statusBar().showMessage)
         self.canvas.context_menu_requested.connect(self._show_context_menu)
-        self.canvas.trace_mutated.connect(self._refresh_status)
+        self.canvas.trace_mutated.connect(self._on_trace_mutated)
 
         self._build_toolbar()
-        self.setWindowTitle(f"PyBioEdit (Qt) — Sanger Trace: {chrom.name}")
+        self.setAcceptDrops(True)
+        self._update_title()
         self.resize(1040, 500)
         self._refresh_status()
+
+    def _update_title(self) -> None:
+        dirty = " *" if self._is_dirty else ""
+        self.setWindowTitle(f"PyBioEdit (Qt) — Sanger Trace: {self.controller.chrom.name}{dirty}")
+
+    def _mark_dirty(self) -> None:
+        if not self._is_dirty:
+            self._is_dirty = True
+            self._update_title()
+
+    def _on_trace_mutated(self) -> None:
+        self._mark_dirty()
+        self._refresh_status()
+
+    def _confirm_discard_changes(self, action_text: str = "Replace the current trace") -> bool:
+        """Prompt before discarding unsaved base edits or trims."""
+        if not self._is_dirty:
+            return True
+        resp = QMessageBox.question(
+            self,
+            "Unsaved Trace Changes",
+            f"'{self.controller.chrom.name}' has unsaved base edits or trims.\n"
+            f"{action_text} and discard those changes?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return resp == QMessageBox.StandardButton.Yes
+
+    def closeEvent(self, event) -> None:
+        if not self._confirm_discard_changes("Close the Trace Viewer"):
+            event.ignore()
+            return
+        event.accept()
 
     def _theme_icon(self, key: str):
         return get_qicon(key, theme_name=self.preferences.ui_theme)
@@ -512,7 +549,7 @@ class QtChromatogramWindow(QMainWindow):
             ("seq.edit", "Send to Alignment", self.send_to_alignment),
             ("tool.variants", "Call Variants...", self.open_variant_caller),
             (None, "", None),
-            ("edit.undo", "RevComp Trace", self._revcomp),
+            ("seq.revcomp", "RevComp Trace", self._revcomp),
             ("edit.cut", "Auto-Trim Q<20", self._auto_trim),
             ("edit.redo", "Reset Trim", self._reset_trim),
             (None, "", None),
@@ -611,26 +648,31 @@ class QtChromatogramWindow(QMainWindow):
 
     def _set_base_call(self, base_ch: str, peak_idx: int) -> None:
         if self.controller.change_base_call(base_ch, peak_idx):
+            self._mark_dirty()
             self._refresh_status()
             self.canvas.viewport().update()
 
     def _add_base_at(self, sample_pos: int, base_ch: str) -> None:
         self.controller.add_base_at_sample(sample_pos, base_ch)
+        self._mark_dirty()
         self._refresh_status()
         self.canvas.viewport().update()
 
     def _revcomp(self) -> None:
         self.controller.reverse_complement()
+        self._mark_dirty()
         self._refresh_status()
         self.canvas.viewport().update()
 
     def _auto_trim(self) -> None:
         self.controller.auto_trim_quality(20)
+        self._mark_dirty()
         self._refresh_status()
         self.canvas.viewport().update()
 
     def _reset_trim(self) -> None:
         self.controller.reset_trim()
+        self._mark_dirty()
         self._refresh_status()
         self.canvas.viewport().update()
 
@@ -644,8 +686,27 @@ class QtChromatogramWindow(QMainWindow):
 
     def _delete_base(self) -> None:
         if self.controller.delete_selected_peak():
+            self._mark_dirty()
             self._refresh_status()
             self.canvas.viewport().update()
+
+    def load_trace_path(self, path: str) -> bool:
+        """Load a .ab1/.abi/.scf chromatogram from disk and replace the active trace in place."""
+        if not self._confirm_discard_changes():
+            return False
+        try:
+            chrom = load_chromatogram_file(path)
+        except Exception as exc:
+            QMessageBox.critical(self, "Chromatogram Error", str(exc))
+            return False
+        self.controller = TraceController(chrom)
+        self.canvas.controller = self.controller
+        self.canvas._sync_scrollbars()
+        self._is_dirty = False
+        self._update_title()
+        self._refresh_status()
+        self.canvas.viewport().update()
+        return True
 
     def open_trace(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -656,17 +717,78 @@ class QtChromatogramWindow(QMainWindow):
         )
         if not path:
             return
-        try:
-            chrom = load_chromatogram_file(path)
-        except Exception as exc:
-            QMessageBox.critical(self, "Chromatogram Error", str(exc))
+        self.load_trace_path(path)
+
+    @staticmethod
+    def _mime_has_file_uris(md) -> bool:
+        """Return True if QMimeData advertises file URLs or Wayland `text/uri-list`."""
+        if md is None:
+            return False
+        if md.hasUrls():
+            return True
+        if md.hasFormat("text/uri-list") or md.hasFormat("application/x-kde4-urilist"):
+            return True
+        return False
+
+    @staticmethod
+    def _extract_local_paths_from_mime(md) -> list[str]:
+        """Extract local file paths from QMimeData, with fallback to raw `text/uri-list` for Wayland."""
+        if md is None:
+            return []
+        paths: list[str] = []
+        if md.hasUrls():
+            for u in md.urls():
+                if u.isLocalFile():
+                    p = u.toLocalFile()
+                    if p and p not in paths:
+                        paths.append(p)
+        if not paths and md.hasFormat("text/uri-list"):
+            raw = bytes(md.data("text/uri-list")).decode("utf-8", errors="replace")
+            for line in raw.splitlines():
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                u = QUrl(s)
+                p = u.toLocalFile() if u.isLocalFile() else (s if os.path.isfile(s) else "")
+                if p and p not in paths:
+                    paths.append(p)
+        if not paths and md.hasText():
+            for line in (md.text() or "").splitlines():
+                s = line.strip()
+                if s.startswith("file://"):
+                    p = QUrl(s).toLocalFile()
+                    if p and p not in paths:
+                        paths.append(p)
+        return paths
+
+    def dragEnterEvent(self, event) -> None:
+        if self._mime_has_file_uris(event.mimeData()):
+            event.acceptProposedAction()
             return
-        self.controller = TraceController(chrom)
-        self.canvas.controller = self.controller
-        self.canvas._sync_scrollbars()
-        self.setWindowTitle(f"PyBioEdit (Qt) — Sanger Trace: {chrom.name}")
-        self._refresh_status()
-        self.canvas.viewport().update()
+        event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if self._mime_has_file_uris(event.mimeData()):
+            event.acceptProposedAction()
+            return
+        event.ignore()
+
+    def dropEvent(self, event) -> None:
+        paths = self._extract_local_paths_from_mime(event.mimeData())
+        if not paths:
+            event.ignore()
+            return
+        self._handle_dropped_paths(paths)
+        event.acceptProposedAction()
+
+    def _handle_dropped_paths(self, paths: list[str]) -> bool:
+        """Replace the currently open chromatogram with the first dropped .ab1/.abi/.scf file."""
+        trace_exts = {".ab1", ".abi", ".scf"}
+        trace_paths = [p for p in paths if os.path.isfile(p) and Path(p).suffix.lower() in trace_exts]
+        if not trace_paths:
+            self.statusBar().showMessage("Drop a .ab1, .abi, or .scf trace file to replace the current chromatogram.")
+            return False
+        return self.load_trace_path(trace_paths[0])
 
     def save_scf(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -678,6 +800,8 @@ class QtChromatogramWindow(QMainWindow):
             raw = encode_scf_v3(self.controller.chrom)
             with open(path, "wb") as fh:
                 fh.write(raw)
+            self._is_dirty = False
+            self._update_title()
             self.statusBar().showMessage(f"Saved SCF to {path}")
         except Exception as exc:
             QMessageBox.critical(self, "Save Error", str(exc))
@@ -697,6 +821,7 @@ class QtChromatogramWindow(QMainWindow):
 
     def open_variant_caller(self) -> None:
         def _on_trace_updated() -> None:
+            self._mark_dirty()
             self._refresh_status()
             self.canvas.viewport().update()
 

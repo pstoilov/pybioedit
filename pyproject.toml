@@ -24,3 +24,6 @@ pybioedit = "pybioedit.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+pybioedit = ["assets/*.png", "assets/*.svg", "assets/icons/*.svg"]

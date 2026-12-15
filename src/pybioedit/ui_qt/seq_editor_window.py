@@ -1027,10 +1027,10 @@ class QtSequenceEditorWindow(QMainWindow):
             tb.addAction(self._track_action(key, act))
 
         tb.addSeparator()
-        find_act = QAction(self._theme_icon("tool.blast"), "Find Motif...", self)
+        find_act = QAction(self._theme_icon("edit.find"), "Find Motif...", self)
         find_act.setShortcut(QKeySequence("Ctrl+F"))
         find_act.triggered.connect(self._find_motif)
-        tb.addAction(self._track_action("tool.blast", find_act))
+        tb.addAction(self._track_action("edit.find", find_act))
 
         add_f = QAction(self._theme_icon("seq.features"), "Add Feature...", self)
         add_f.triggered.connect(self.add_feature_dialog)

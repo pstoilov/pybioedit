@@ -43,7 +43,7 @@ from ..models import SequenceRecord
 from ..models.analysis import compute_shannon_entropy, infer_sequence_type
 from ..tools.aligners import find_aligner_executable, run_cli_aligner
 from .alignment_canvas import QtAlignmentCanvas
-from .icons import apply_qt_theme_palette, get_qicon
+from .icons import apply_qt_theme_palette, get_app_icon, get_qicon
 
 
 def _demo_records() -> list[SequenceRecord]:
@@ -180,6 +180,7 @@ class QtMainWindow(QMainWindow):
         self.canvas.edit_mode_changed.connect(self._sync_edit_mode_combo)
 
         self._actions: dict[str, QAction] = {}
+        self._menu_icon_actions: list[tuple[str, QAction]] = []
         self._shortcut_actions: dict[str, QAction] = {}
         self._last_find_query: str = ""
         self._find_dialog = None
@@ -218,8 +219,13 @@ class QtMainWindow(QMainWindow):
         label: str,
         slot,
         shortcut_id: str | None = None,
+        icon_key: str | None = None,
     ) -> QAction:
-        act = menu.addAction(label, slot)
+        if icon_key:
+            act = menu.addAction(get_qicon(icon_key, theme_name=self.preferences.ui_theme), label, slot)
+            self._menu_icon_actions.append((icon_key, act))
+        else:
+            act = menu.addAction(label, slot)
         if shortcut_id:
             act.setShortcut(self._shortcut(shortcut_id))
             self._shortcut_actions[shortcut_id] = act
@@ -272,10 +278,10 @@ class QtMainWindow(QMainWindow):
         file_m.addAction(self._actions["tool.trace"])
         file_m.addSeparator()
         file_m.addAction(self._actions["file.save"])
-        self._add_menu_action(file_m, "Save As...", self.save_file_as, "file.save_as")
+        self._add_menu_action(file_m, "Save As...", self.save_file_as, "file.save_as", icon_key="file.save")
         file_m.addAction(self._actions["file.export"])
-        self._add_menu_action(file_m, "Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export, "file.export_graphic")
-        self._add_menu_action(file_m, "Export Alignment Graphic (SVG/PDF/PNG)...", self.open_alignment_print_export, "file.export_alignment_graphic")
+        self._add_menu_action(file_m, "Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export, "file.export_graphic", icon_key="file.export")
+        self._add_menu_action(file_m, "Export Alignment Graphic (SVG/PDF/PNG)...", self.open_alignment_print_export, "file.export_alignment_graphic", icon_key="file.export")
         file_m.addSeparator()
         self._add_menu_action(file_m, "Close Window", self.close, "file.close_window")
 
@@ -308,17 +314,17 @@ class QtMainWindow(QMainWindow):
         edit_m.addAction(self._actions["app.preferences"])
 
         seq_m = mb.addMenu("&Sequence")
-        self._add_menu_action(seq_m, "New Sequence...", self.new_sequence, "seq.new_sequence")
+        self._add_menu_action(seq_m, "New Sequence...", self.new_sequence, "seq.new_sequence", icon_key="file.new")
         seq_m.addAction(self._actions["seq.edit"])
         seq_m.addAction(self._actions["seq.map"])
-        seq_m.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
+        self._add_menu_action(seq_m, "Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export, icon_key="file.export")
         self._add_menu_action(seq_m, "Toggle Linear / Circular Topology", self.toggle_selected_topology, "seq.toggle_topology")
         self._add_menu_action(seq_m, "Sorted Six Frame Translation...", self.open_six_frame_translation, "seq.six_frame")
         self._add_menu_action(seq_m, "Set Selected as Reference Row", self.set_selected_as_reference, "seq.set_reference_row")
         self._add_menu_action(seq_m, "Set Consensus as Reference Row", self.set_consensus_as_reference, "seq.set_consensus_reference")
         seq_m.addSeparator()
         seq_m.addAction(self._actions["seq.revcomp"])
-        self._add_menu_action(seq_m, "Reverse Complement (All)", self.reverse_complement_all, "seq.revcomp_all")
+        self._add_menu_action(seq_m, "Reverse Complement (All)", self.reverse_complement_all, "seq.revcomp_all", icon_key="seq.revcomp")
         self._add_menu_action(seq_m, "Complement (Selected)", lambda: self.transform_selected("complement"), "seq.complement_selected")
         seq_m.addAction(self._actions["seq.reverse"])
         self._add_menu_action(seq_m, "DNA -> RNA (T to U)", lambda: self.dna_rna_convert(to_rna=True), "seq.dna_to_rna")
@@ -338,15 +344,15 @@ class QtMainWindow(QMainWindow):
         tools_m.addSeparator()
         self._add_menu_action(tools_m, "Positional Entropy (Hx) Plot...", self.open_entropy_plot, "tool.entropy_plot")
         tools_m.addSeparator()
-        self._add_menu_action(tools_m, "Local BLAST+ Search (User-Installed)...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"), "tool.local_blast")
+        self._add_menu_action(tools_m, "Local BLAST+ Search (User-Installed)...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"), "tool.local_blast", icon_key="tool.blast")
         tools_m.addAction(self._actions["seq.primers"])
         tools_m.addSeparator()
         tools_m.addAction(self._actions["tool.contig"])
         tools_m.addSeparator()
-        self._add_menu_action(tools_m, "Restriction Digest & Gel Simulation...", self.open_restriction_digest, "tool.restriction_digest")
-        self._add_menu_action(tools_m, "Compare Sequences by Restriction Digest...", self.open_digest_comparison, "tool.digest_comparison")
+        self._add_menu_action(tools_m, "Restriction Digest & Gel Simulation...", self.open_restriction_digest, "tool.restriction_digest", icon_key="tool.digest")
+        self._add_menu_action(tools_m, "Compare Sequences by Restriction Digest...", self.open_digest_comparison, "tool.digest_comparison", icon_key="tool.digest")
         tools_m.addSeparator()
-        self._add_menu_action(tools_m, "RNA Secondary Structure (ViennaRNA)...", self.open_viennarna_dialog, "tool.viennarna")
+        self._add_menu_action(tools_m, "RNA Secondary Structure (ViennaRNA)...", self.open_viennarna_dialog, "tool.viennarna", icon_key="tool.viennarna")
 
         view_m = mb.addMenu("&View")
         view_m.addAction(self._actions["view.zoom_in"])
@@ -494,6 +500,8 @@ class QtMainWindow(QMainWindow):
     def refresh_icons(self) -> None:
         for key, act in self._actions.items():
             act.setIcon(get_qicon(key, theme_name=self.preferences.ui_theme))
+        for key, act in self._menu_icon_actions:
+            act.setIcon(get_qicon(key, theme_name=self.preferences.ui_theme))
         for w in list(self._child_windows):
             if hasattr(w, "refresh_icons"):
                 try:
@@ -581,17 +589,8 @@ class QtMainWindow(QMainWindow):
             ext = Path(path).suffix.lower()
             if ext in trace_exts:
                 try:
-                    from .trace_window import QtChromatogramWindow
-
                     chrom = load_chromatogram_file(path)
-                    win = QtChromatogramWindow(
-                        chrom,
-                        preferences=self.preferences,
-                        on_send_to_alignment=self._append_from_trace,
-                        parent=self,
-                    )
-                    win.show()
-                    self._child_windows.append(win)
+                    self._open_chrom_window(chrom)
                     opened_traces += 1
                 except Exception as exc:
                     errors.append(f"{os.path.basename(path)}: {exc}")
@@ -663,29 +662,31 @@ class QtMainWindow(QMainWindow):
         if not (0 <= row < len(self.controller.records)):
             return
         menu = QMenu(self)
-        menu.addAction("Edit Sequence...", self.open_sequence_editor)
-        menu.addAction("Plasmid / Feature Map...", self.open_plasmid_map)
+        _ic = lambda k: get_qicon(k, theme_name=self.preferences.ui_theme)
+        menu.addAction(_ic("seq.edit"), "Edit Sequence...", self.open_sequence_editor)
+        menu.addAction(_ic("seq.map"), "Plasmid / Feature Map...", self.open_plasmid_map)
         menu.addSeparator()
-        menu.addAction("Copy Sequence(s)", self.copy_selected)
-        menu.addAction("Paste Sequence(s)", self.paste_clipboard)
+        menu.addAction(_ic("edit.copy"), "Copy Sequence(s)", self.copy_selected)
+        menu.addAction(_ic("edit.paste"), "Paste Sequence(s)", self.paste_clipboard)
         menu.addAction("Rename Sequence...", self.rename_selected_sequence)
-        menu.addAction("Degap Selected Sequence(s)", self.degap_selected_sequences)
-        menu.addAction("Toggle Lock", self.toggle_lock_selected)
-        menu.addAction("Delete Sequence(s)", self.delete_selected_sequences)
+        menu.addAction(_ic("edit.degap"), "Degap Selected Sequence(s)", self.degap_selected_sequences)
+        menu.addAction(_ic("edit.lock"), "Toggle Lock", self.toggle_lock_selected)
+        menu.addAction(_ic("edit.delete"), "Delete Sequence(s)", self.delete_selected_sequences)
         menu.addSeparator()
         menu.addAction("Set as Reference Row", self.set_selected_as_reference)
         act_cons = menu.addAction("Set Consensus as Reference Row", self.set_consensus_as_reference)
         act_cons.setCheckable(True)
         act_cons.setChecked(self.controller.reference_row is None)
-        menu.addAction("Toggle Translation", self.toggle_selected_translation)
+        menu.addAction(_ic("seq.toggle_trans"), "Toggle Translation", self.toggle_selected_translation)
         menu.addAction("Sorted Six Frame Translation...", self.open_six_frame_translation)
-        menu.addAction("Reverse Complement", lambda: self.transform_selected("revcomp"))
+        menu.addAction(_ic("seq.revcomp"), "Reverse Complement", lambda: self.transform_selected("revcomp"))
         menu.addAction("Complement", lambda: self.transform_selected("complement"))
-        menu.addAction("Reverse", lambda: self.transform_selected("reverse"))
+        menu.addAction(_ic("seq.reverse"), "Reverse", lambda: self.transform_selected("reverse"))
         menu.addSeparator()
-        menu.addAction("Design PCR Primers (Primer3)...", self.open_primer3_dialog)
-        menu.addAction("RNA Secondary Structure (ViennaRNA)...", self.open_viennarna_dialog)
-        menu.addAction("Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
+        menu.addAction(_ic("seq.primers"), "Design PCR Primers (Primer3)...", self.open_primer3_dialog)
+        menu.addAction(_ic("tool.digest"), "Restriction Digest & Gel Simulation...", self.open_restriction_digest)
+        menu.addAction(_ic("tool.viennarna"), "RNA Secondary Structure (ViennaRNA)...", self.open_viennarna_dialog)
+        menu.addAction(_ic("file.export"), "Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
         menu.exec(global_pos)
 
     # --- File actions ---
@@ -1831,12 +1832,39 @@ def _start_app_connector(
     return bridge
 
 
+def _has_installed_desktop_entry(app_id: str) -> bool:
+    """Return True if `<app_id>.desktop` exists in standard XDG applications directories."""
+    if sys.platform != "linux":
+        return False
+    xdg_home = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    xdg_dirs = [
+        Path(p)
+        for p in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+        if p
+    ]
+    filename = f"{app_id}.desktop"
+    return any((base / "applications" / filename).is_file() for base in [xdg_home, *xdg_dirs])
+
 def launch_qt_app(files: list[str] | None = None) -> int:
     """Create the QApplication with HiDPI PassThrough rounding and open QtMainWindow(s)."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "org.pybioedit.PyBioEdit"
+            )
+        except Exception:
+            pass
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     app = QApplication.instance() or QApplication(sys.argv)
+    if _has_installed_desktop_entry("pybioedit"):
+        app.setDesktopFileName("pybioedit")
+    app_icon = get_app_icon()
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
     prefs = load_preferences()
     apply_qt_theme_palette(app, prefs.ui_theme)
 

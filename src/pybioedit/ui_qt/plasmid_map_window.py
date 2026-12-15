@@ -587,12 +587,12 @@ class QtPlasmidMapWindow(QMainWindow):
         tb.addAction(feat_act)
 
         enz_act = QAction(
-            get_qicon("edit.cut", theme_name=self.preferences.ui_theme),
+            get_qicon("tool.digest", theme_name=self.preferences.ui_theme),
             "Select Enzymes...",
             self,
         )
         enz_act.triggered.connect(self.open_enzyme_selector)
-        self._icon_actions.append(("edit.cut", enz_act))
+        self._icon_actions.append(("tool.digest", enz_act))
         tb.addAction(enz_act)
 
         tb.addSeparator()

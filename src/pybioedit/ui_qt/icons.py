@@ -1,12 +1,30 @@
-"""Centralized QtAwesome (MDI6) icon registry and dark/light theme-aware QIcon loader."""
+"""Centralized theme-aware custom SVG + QtAwesome (MDI6) icon registry and QIcon loader."""
 
 from __future__ import annotations
 
+from pathlib import Path
+import sys
 from typing import Any
 
 from ..config.themes import UI_THEMES
 
-# Semantic action key -> QtAwesome Material Design Icons 6 identifier
+# Semantic action key -> custom 24x24 currentColor SVG filename in src/pybioedit/assets/icons/
+CUSTOM_SVG_ICONS: dict[str, str] = {
+    "seq.map": "seq.map.svg",
+    "seq.primers": "seq.primers.svg",
+    "tool.trace": "tool.trace.svg",
+    "tool.contig": "tool.contig.svg",
+    "tool.viennarna": "tool.viennarna.svg",
+    "seq.edit": "seq.edit.svg",
+    "seq.revcomp": "seq.revcomp.svg",
+    "seq.reverse": "seq.reverse.svg",
+    "edit.degap": "edit.degap.svg",
+    "seq.toggle_trans": "seq.toggle_trans.svg",
+    "tool.digest": "tool.digest.svg",
+    "tool.variants": "tool.variants.svg",
+}
+
+# Semantic action key -> QtAwesome Material Design Icons 6 identifier (fallback / standard desktop actions)
 QT_ICON_MAP: dict[str, str] = {
     "file.new": "mdi6.file-plus-outline",
     "file.open": "mdi6.folder-open-outline",
@@ -15,26 +33,112 @@ QT_ICON_MAP: dict[str, str] = {
     "edit.undo": "mdi6.undo",
     "edit.redo": "mdi6.redo",
     "edit.cut": "mdi6.content-cut",
+    "edit.cut_seq": "mdi6.content-cut",
     "edit.copy": "mdi6.content-copy",
+    "edit.copy_frag": "mdi6.content-copy",
     "edit.paste": "mdi6.content-paste",
+    "edit.paste_frag": "mdi6.content-paste",
+    "edit.find": "mdi6.magnify",
     "edit.delete": "mdi6.trash-can-outline",
     "edit.lock": "mdi6.lock-outline",
+    "edit.degap": "mdi6.arrow-collapse-horizontal",
     "view.zoom_in": "mdi6.magnify-plus-outline",
     "view.zoom_out": "mdi6.magnify-minus-outline",
     "seq.edit": "mdi6.dna",
     "seq.map": "mdi6.circle-slice-8",
     "seq.primers": "mdi6.target",
     "seq.features": "mdi6.format-list-bulleted",
+    "seq.revcomp": "mdi6.swap-horizontal-bold",
+    "seq.reverse": "mdi6.swap-horizontal",
+    "seq.toggle_trans": "mdi6.alphabetical",
     "tool.contig": "mdi6.source-merge",
     "tool.blast": "mdi6.magnify-scan",
     "tool.ucsc": "mdi6.earth",
     "tool.trace": "mdi6.chart-bell-curve-cumulative",
     "tool.variants": "mdi6.microscope",
+    "tool.digest": "mdi6.content-cut",
+    "tool.viennarna": "mdi6.graph-outline",
     "app.preferences": "mdi6.cog-outline",
 }
 
 LIGHT_ICON_COLORS: tuple[str, str] = ("#263238", "#90a4ae")
 DARK_ICON_COLORS: tuple[str, str] = ("#eceff1", "#78909c")
+
+
+def _assets_dir() -> Path | None:
+    candidates: list[Path] = [
+        Path(__file__).resolve().parents[1] / "assets",
+    ]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.insert(0, Path(meipass) / "pybioedit" / "assets")
+    for p in candidates:
+        if p.is_dir():
+            return p
+    return None
+
+
+def get_app_icon_path() -> Path | None:
+    """Return the path to the bundled PyBioEdit application icon PNG, if available."""
+    assets = _assets_dir()
+    if assets is not None:
+        p = assets / "pybioedit.png"
+        if p.is_file():
+            return p
+    return None
+
+
+def get_custom_svg_icon_path(action_key: str) -> Path | None:
+    """Return the path to a custom 24x24 action SVG for `action_key`, if registered and present."""
+    filename = CUSTOM_SVG_ICONS.get(action_key)
+    if not filename:
+        return None
+    assets = _assets_dir()
+    if assets is not None:
+        p = assets / "icons" / filename
+        if p.is_file():
+            return p
+    return None
+
+
+def get_app_icon() -> Any:
+    """Return a QIcon for the PyBioEdit application window/taskbar icon."""
+    from PySide6.QtGui import QIcon
+
+    icon_path = get_app_icon_path()
+    if icon_path is not None:
+        return QIcon(str(icon_path))
+    return QIcon()
+
+
+def _render_svg_icon(svg_path: Path, color: str, color_disabled: str) -> Any:
+    """Render a `currentColor` SVG file into a HiDPI-aware QIcon for Normal and Disabled states."""
+    from PySide6.QtCore import QByteArray, Qt
+    from PySide6.QtGui import QIcon, QPainter, QPixmap
+    from PySide6.QtSvg import QSvgRenderer
+
+    raw_svg = svg_path.read_text(encoding="utf-8")
+    icon = QIcon()
+
+    for mode, tint in (
+        (QIcon.Mode.Normal, color),
+        (QIcon.Mode.Active, color),
+        (QIcon.Mode.Disabled, color_disabled),
+    ):
+        tinted = raw_svg.replace("currentColor", tint)
+        renderer = QSvgRenderer(QByteArray(tinted.encode("utf-8")))
+        if not renderer.isValid():
+            return QIcon()
+        for px, dpr in ((24, 1.0), (48, 2.0)):
+            pm = QPixmap(px, px)
+            pm.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pm)
+            renderer.render(painter)
+            painter.end()
+            pm.setDevicePixelRatio(dpr)
+            icon.addPixmap(pm, mode)
+
+    return icon
 
 
 def _hex_is_dark(hex_color: str) -> bool:
@@ -180,13 +284,22 @@ def get_qicon(
     color_disabled: str | None = None,
     theme_name: str | None = None,
 ) -> Any:
-    """Return a theme-tinted QIcon via QtAwesome, falling back to an empty QIcon if unavailable."""
+    """Return a theme-tinted QIcon (custom SVG first, then QtAwesome MDI6 fallback)."""
     from PySide6.QtGui import QIcon
 
     if color is None or color_disabled is None:
         auto_c, auto_dis = resolve_icon_colors(theme_name)
         color = color or auto_c
         color_disabled = color_disabled or auto_dis
+
+    svg_path = get_custom_svg_icon_path(action_key)
+    if svg_path is not None:
+        try:
+            icon = _render_svg_icon(svg_path, color=color, color_disabled=color_disabled)
+            if not icon.isNull():
+                return icon
+        except Exception:
+            pass
 
     icon_name = QT_ICON_MAP.get(action_key, action_key)
     try:

@@ -93,6 +93,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python -m PyInstaller --onefile --windowed --noupx \
+            --add-data "src/pybioedit/assets:pybioedit/assets" \
             --name PyBioEdit --paths src \
             --collect-data qtawesome \
             --collect-all primer3 \
@@ -109,6 +110,8 @@ jobs:
         shell: pwsh
         run: |
           python -m PyInstaller --onedir --windowed --noupx `
+            --icon packaging/icons/pybioedit.ico `
+            --add-data "src/pybioedit/assets;pybioedit/assets" `
             --name PyBioEdit --paths src `
             --collect-data qtawesome `
             --collect-all primer3 `
@@ -136,6 +139,8 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           python -m PyInstaller --onedir --windowed --noupx \
+            --icon packaging/icons/pybioedit.icns \
+            --add-data "src/pybioedit/assets:pybioedit/assets" \
             --name PyBioEdit --paths src \
             --collect-data qtawesome \
             --collect-all primer3 \
@@ -255,6 +260,7 @@ jobs:
       - name: Build standalone executable (openSUSE Leap)
         run: |
           .venv/bin/python -m PyInstaller --onefile --windowed \
+            --add-data "src/pybioedit/assets:pybioedit/assets" \
             --name PyBioEdit --paths src \
             --collect-data qtawesome \
             --collect-all primer3 \
