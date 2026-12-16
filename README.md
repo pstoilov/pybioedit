@@ -16,3 +16,6 @@ pip install -e ".[dev]"
 pytest
 pybioedit
 ```
+
+## Privacy
+PyBioEdit runs locally and does not collect telemetry or personal data. See [PRIVACY.md](PRIVACY.md) for details on local storage and user-initiated queries to public scientific databases.
