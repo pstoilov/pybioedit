@@ -5,7 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-15
+
 ### Added
+* **Custom App & Theme-Aware Action Icons:** Bundled cross-platform application icons and custom 24×24 theme-aware SVG icons (`tool.digest`, `tool.viennarna`, `seq.revcomp`, etc.), wired across File/Sequence/Tools menus, the sequence row context menu, and child window toolbars with live light/dark theme refresh.
+* **Trace Viewer In-Place Drag-and-Drop & Unsaved-Edit Protection:** Enabled Wayland-safe drag-and-drop on `QtChromatogramWindow` (`load_trace_path()`) so dropping `.ab1`/`.abi`/`.scf` files replaces the active chromatogram in place, with dirty `*` title tracking and confirmation dialogs before discarding unsaved base edits or trims on trace replacement or window close (`closeEvent`).
 * **Browser Connector Replace / Append & Selected BLAST Hits:** Added **Replace** and **Append** buttons for multi-FASTA web forms (NCBI BLAST, UCSC BLAT) and support for importing only checked alignments from NCBI BLAST result pages.
 * **Auto Sequence-Type Detection & Toolbar Color Scheme Selector:** Opening/importing files now infers DNA vs. AA automatically and filters the new toolbar Color Scheme pulldown accordingly.
 * **BLAST Subject Size Column:** Added `Subj Len` to the BLAST results table.
@@ -28,6 +32,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 * **BLAST Subject Retrieval Hang:** Automatically fetches a flanked `seq_start`..`seq_stop` subregion (±5 kb) for genomic subjects >250 kb instead of downloading multi-megabase chromosome GenBank files.
 * Fixed reading-frame translation rows in the Sequence Editor hiding amino acids whose palette foreground color matched the light canvas background.
 * Escaped bare `&` characters in `RNAplot` SVG XML output from `RNAcofold` dimers and added XML validation with fallback so `QtSvg` renders dimer plots reliably.
+* **Trace Drag-and-Drop on Main Window:** Fixed `.ab1`/`.abi`/`.scf` drops onto `QtMainWindow` by delegating to `_open_chrom_window()` instead of the missing `_append_from_trace` attribute.
+* **Toolbar Icon Consistency:** Fixed mismatched toolbar icon keys in Plasmid Map (`tool.digest`), Trace Viewer (`seq.revcomp`), and Sequence Editor (`edit.find`).
+* **Release Version Alignment:** Synchronized version `1.2.0` across `pyproject.toml`, `src/pybioedit/__init__.py`, and `browser-extension/manifest.json`.
 * Updated `tests/test_phase3.py` local plugin registry test for `viennarna`.
 
 ## [1.1.0]

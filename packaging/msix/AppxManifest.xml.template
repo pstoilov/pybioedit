@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <Identity
+    Name="${MSIX_IDENTITY_NAME}"
+    Publisher="${MSIX_PUBLISHER}"
+    Version="${MSIX_VERSION}"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>PyBioEdit</DisplayName>
+    <PublisherDisplayName>${MSIX_PUBLISHER_DISPLAY_NAME}</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="PyBioEdit"
+      Executable="PyBioEdit.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="PyBioEdit"
+        Description="Cross-platform biological sequence alignment editor, Sanger trace viewer, plasmid map &amp; molecular biology toolkit."
+        BackgroundColor="#1e3a5f"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="pybioedit-sequences">
+            <uap:DisplayName>Bioinformatics Sequence / Trace File</uap:DisplayName>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.fasta</uap:FileType>
+              <uap:FileType>.fa</uap:FileType>
+              <uap:FileType>.fna</uap:FileType>
+              <uap:FileType>.faa</uap:FileType>
+              <uap:FileType>.gb</uap:FileType>
+              <uap:FileType>.gbk</uap:FileType>
+              <uap:FileType>.dna</uap:FileType>
+              <uap:FileType>.ab1</uap:FileType>
+              <uap:FileType>.abi</uap:FileType>
+              <uap:FileType>.scf</uap:FileType>
+              <uap:FileType>.aln</uap:FileType>
+              <uap:FileType>.clustal</uap:FileType>
+              <uap:FileType>.phy</uap:FileType>
+              <uap:FileType>.phylip</uap:FileType>
+              <uap:FileType>.sto</uap:FileType>
+              <uap:FileType>.nex</uap:FileType>
+              <uap:FileType>.nexus</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
