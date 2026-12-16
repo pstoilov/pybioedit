@@ -16,6 +16,20 @@ Reverse-chronological engineering log capturing major changes, bug root causes, 
 
 ---
 
+## 2026-12-15 — Release v1.2.0, Menu/Toolbar Icon Wiring & Trace Viewer Drag-and-Drop
+* **Goal:** Wire missing custom SVG menu/toolbar icons, fix `.ab1`/`.scf` drag-and-drop, add in-place trace replacement with unsaved-edit confirmation in `QtChromatogramWindow`, and cut Release `v1.2.0`.
+* **Changes / Patches:**
+  * Extended `QtMainWindow._add_menu_action()` with `icon_key` + theme-refresh tracking (`_menu_icon_actions`), wiring `tool.digest`, `tool.viennarna`, `tool.blast`, `file.save`, `file.export`, `file.new`, and `seq.revcomp` across File/Sequence/Tools menus and the sequence row context menu.
+  * Corrected toolbar icon keys in `plasmid_map_window.py` (`tool.digest`), `trace_window.py` (`seq.revcomp`), and `seq_editor_window.py` (`edit.find`).
+  * Fixed `QtMainWindow._handle_dropped_paths()` to open dropped `.ab1`/`.abi`/`.scf` files via `_open_chrom_window(chrom)`.
+  * Added Wayland-safe drag-and-drop (`setAcceptDrops(True)`, `load_trace_path()`, `_handle_dropped_paths()`), dirty `*` title tracking, and `_confirm_discard_changes()` confirmation prompts on trace replacement and `closeEvent` in `QtChromatogramWindow`.
+  * Synchronized version `1.2.0` across `pyproject.toml`, `src/pybioedit/__init__.py`, and `browser-extension/manifest.json`, rebuilt extensions in `dist/`, refreshed `docs/dev/MODULE_INDEX.md`, updated `.github/workflows/build.yml` push branches, and tagged/pushed `v1.2.0`.
+* **Bugs & Root Causes:**
+  * **Missing Tools menu icons (`tool.viennarna`, `tool.digest`):** Menu entries created via `_add_menu_action()` bypassed `get_qicon()` and were not tracked by `refresh_icons()`.
+  * **`AttributeError: 'QtMainWindow' object has no attribute '_append_from_trace'` on `.ab1` drop:** `_handle_dropped_paths()` instantiated `QtChromatogramWindow` directly with a nonexistent callback instead of reusing `_open_chrom_window()`.
+* **Verification:** 229+ unit tests passing; GitHub Actions `main` and `v1.2.0` builds verified; Windows binary tested.
+* **Open Follow-Ups:** Package `v1.2.0` (or `v1.2.x`) as an MSIX for Microsoft Store submission via Partner Center.
+
 ## 2026-12-15 — Main Window Drag-and-Drop Support
 * **Goal:** Enable file drag-and-drop onto `QtMainWindow`.
 * **Changes / Patches:**

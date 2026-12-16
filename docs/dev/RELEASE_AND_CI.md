@@ -47,8 +47,8 @@ Outputs:
 
 | Trigger | Jobs Run | Artifacts / Release Output |
 | :--- | :--- | :--- |
-| **Push to `main` or `release/v1.1.*` / PR / `workflow_dispatch`** | `test-and-bundle` (`ubuntu-latest`, `windows-latest`, `macos-latest`) + `test-and-bundle-opensuse` | Uploads 5 workflow artifacts: Ubuntu binary, Windows folder, macOS `.app`, openSUSE Leap binary, and `PyBioEdit-Browser-Extensions`. |
-| **Push of a `v*` tag** (e.g., `v1.1.0`) | All build jobs + `publish-release` | Runs `scripts/build_extension.py --out-dir dist`, zips Windows/macOS bundles, generates `SHA256SUMS.txt`, and publishes a GitHub Release with `dist/*`. |
+| **Push to `main` or `release/v1.2.*` / PR / `workflow_dispatch`** | `test-and-bundle` (`ubuntu-latest`, `windows-latest`, `macos-latest`) + `test-and-bundle-opensuse` | Uploads 5 workflow artifacts: Ubuntu binary, Windows folder, macOS `.app`, openSUSE Leap binary, and `PyBioEdit-Browser-Extensions`. |
+| **Push of a `v*` tag** (e.g., `v1.2.0`) | All build jobs + `publish-release` | Runs `scripts/build_extension.py --out-dir dist`, zips Windows/macOS bundles, generates `SHA256SUMS.txt`, and publishes a GitHub Release with `dist/*`. |
 
 ### PyInstaller Bundling Notes
 * All platform builds bundle `qtawesome` data, `primer3` (`--collect-all primer3` + explicit hidden imports), and the cached MUSCLE v5.3 binary under `src/pybioedit/bin/`.

@@ -35,7 +35,8 @@ This document defines the **current and expected behaviors**, invariants, and ed
   * Supports circular wrap-around cuts, custom enzyme sets, cross-construct digest comparison, DNA ladders, and Southern blot probe overlays.
 * **Sanger Trace Viewer (`ui_qt/trace_window.py`, `controllers/trace_controller.py`, `io/trace_io.py`, `variant_caller.py`):**
   * Parses binary ABIF (`.ab1`/`.abi`) and Staden SCF (v2/v3), renders 4-channel chromatograms with Phred quality bars, supports interactive IUPAC base-call editing, quality end-trimming, reverse-complement, variant calling, and SCF v3 export.
-* **Regression Tests:** `tests/test_phase2.py`, `tests/test_phase7_plasmid_map_v90.py`, `tests/test_phase7_restriction_selector_v89.py`, `tests/test_phase8_gel_and_digest_v102.py`, `tests/test_phase8_digest_compare_v103.py`, `tests/test_phase6_qt_trace_parity_v77.py`.
+  * Supports Wayland-safe drag-and-drop (`load_trace_path()`) to replace the active chromatogram in place when a `.ab1`/`.abi`/`.scf` file is dropped onto the Trace Viewer, tracks unsaved base edits/trims with a `*` title indicator, and prompts via `_confirm_discard_changes()` before replacing the trace or closing (`closeEvent`) when dirty.
+* **Regression Tests:** `tests/test_phase2.py`, `tests/test_phase7_plasmid_map_v90.py`, `tests/test_phase7_restriction_selector_v89.py`, `tests/test_phase8_gel_and_digest_v102.py`, `tests/test_phase8_digest_compare_v103.py`, `tests/test_phase6_qt_trace_parity_v77.py`, `tests/test_drag_and_drop.py`.
 
 ---
 
