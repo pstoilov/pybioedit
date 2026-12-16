@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PyBioEdit Connector",
-  "version": "0.2.0",
+  "version": "1.2.0",
   "description": "Send sequences from PyBioEdit to online bioinformatics tools and import results back.",
   "icons": {
     "16": "icons/icon16.png",
