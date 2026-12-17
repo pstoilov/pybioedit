@@ -52,6 +52,16 @@ pytest
 pybioedit
 ```
 
+## AI-Assisted Development Disclosure
+PyBioEdit is an AI-assisted ("vibe-coded") open-source project. The application's bioinformatics workflows, feature design, architecture decisions, and verification were directed by a human developer, while the majority of the application code (UI, file I/O, visualization, and workflow orchestration) and documentation was generated iteratively with AI coding assistants.
+
+* **Peer-Reviewed Scientific Engines:** Core computational analyses delegate directly to established, peer-reviewed open-source software rather than AI-invented algorithms:
+  * **PCR Primer Design:** Powered by **Primer3** (`primer3-py` / `libprimer3`; Untergasser et al., *Nucleic Acids Research*, 2012).
+  * **Multiple Sequence Alignment:** Bundled with **MUSCLE v5.3** (Edgar, *Nature Communications*, 2022), with local CLI support for user-installed **MAFFT** and **Clustal Omega**.
+  * **RNA Secondary Structure:** Integrates with user-installed **ViennaRNA** (`RNAfold`, `RNAalifold`, `RNAcofold`, `RNAplot`; Lorenz et al., *Algorithms for Molecular Biology*, 2011).
+* **No AI at Runtime:** PyBioEdit is completely deterministic—it does not embed, call, or send your sequences to any generative AI model.
+* **Verification & Open Source:** While the codebase is backed by an automated test suite, AI-assisted interface and parsing code can still contain subtle edge-case bugs. The full source code is open under GPLv3 for inspection, and users should independently verify critical experimental designs (such as cloning strategies, restriction digests, or PCR primers) before bench work. Bug reports and pull requests are welcome on [GitHub Issues](https://github.com/pstoilov/pybioedit/issues).
+
 ## Documentation
 * **[Quick Start Guide](docs/QUICKSTART.md)** — 5-minute setup for binaries and the Browser Connector
 * **[User Manual](docs/USER_MANUAL.md)** — Complete workflow guide (alignment, traces, plasmid maps, digests, Primer3, ViennaRNA)
