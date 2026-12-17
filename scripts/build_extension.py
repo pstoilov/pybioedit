@@ -26,6 +26,9 @@ def build_firefox_manifest(base_manifest: dict) -> dict:
         "gecko": {
             "id": GECKO_ADDON_ID,
             "strict_min_version": GECKO_MIN_VERSION,
+            "data_collection_permissions": {
+                "required": ["none"],
+            },
         }
     }
     return ff
