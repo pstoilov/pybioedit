@@ -6,6 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "pybioedit"
 version = "1.2.0"
 description = "Cross-Platform Sequence Alignment, Molecular Cloning & Sanger Chromatogram Editor"
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
 requires-python = ">=3.10"
 dependencies = [
     "primer3-py>=2.0",

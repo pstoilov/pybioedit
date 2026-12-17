@@ -32,7 +32,7 @@
 
 ## 3. Known Drift & Active Maintenance Items
 
-1. **Microsoft Store Packaging (Next Milestone):** Add `AppxManifest.xml`, Store tile/logo assets, and an MSIX packaging job in `.github/workflows/build.yml` for Partner Center submission (Store-signed `runFullTrust` package).
+1. **Store Publishing (In Progress):** Windows MSIX packaging (`scripts/build_msix.py`), `PerMonitorV2` manifest, `LICENSE` (`GPL-3.0-or-later`), and `docs/PRIVACY.md` are ready; complete Microsoft Partner Center, Chrome Web Store, Edge Add-ons, and Firefox AMO submissions.
 2. **Large UI Modules:** `main_window.py` (~1,617 lines), `tool_dialogs.py` (~1,431 lines), and `seq_editor_window.py` (~1,388 lines) are the largest modules; prefer extracting new dialogs/features into dedicated modules (following the `rna_fold_dialog.py` pattern) rather than growing `main_window.py` or `tool_dialogs.py`.
 3. **Unsigned Release Binaries:** Windows SmartScreen and macOS Gatekeeper warnings apply unless code-signing secrets (`WIN_CERT_BASE64`, `APPLE_CERT_BASE64`, etc.) are configured in GitHub Actions.
 

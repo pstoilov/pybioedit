@@ -111,6 +111,7 @@ jobs:
         run: |
           python -m PyInstaller --onedir --windowed --noupx `
             --icon packaging/icons/pybioedit.ico `
+            --manifest packaging/windows/PyBioEdit.exe.manifest `
             --add-data "src/pybioedit/assets;pybioedit/assets" `
             --name PyBioEdit --paths src `
             --collect-data qtawesome `
