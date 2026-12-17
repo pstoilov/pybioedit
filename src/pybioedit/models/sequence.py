@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import difflib
 import re
 from typing import Literal
 
@@ -271,6 +272,9 @@ class SequenceRecord:
     _translated_aa_snapshot: list[str] | None = field(
         default=None, repr=False, compare=False
     )
+    _translated_codons: list[str] | None = field(
+        default=None, repr=False, compare=False
+    )
     _is_protein: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -328,6 +332,11 @@ class SequenceRecord:
             if self._translated_aa_snapshot is not None
             else None
         )
+        codons_copy = (
+            list(self._translated_codons)
+            if self._translated_codons is not None
+            else None
+        )
         return SequenceRecord(
             name=new_name if new_name is not None else self.name,
             seq=list(self.seq),
@@ -343,6 +352,7 @@ class SequenceRecord:
             qualifiers={k: list(v) for k, v in self.qualifiers.items()},
             _nt_backup=nt_backup_copy,
             _translated_aa_snapshot=aa_snap_copy,
+            _translated_codons=codons_copy,
             _is_protein=self._is_protein,
         )
 
@@ -376,6 +386,7 @@ class SequenceRecord:
                 self.molecule_type = "RNA" if "U" in self.seq else "DNA"
             self._nt_backup = None
             self._translated_aa_snapshot = None
+            self._translated_codons = None
 
     def toggle_topology(self) -> TopologyType:
         self.topology = "circular" if self.topology == "linear" else "linear"
@@ -477,8 +488,118 @@ class SequenceRecord:
         self.qualities = None
         self._nt_backup = None
         self._translated_aa_snapshot = None
+        self._translated_codons = None
         self._is_protein = True
         self.molecule_type = "AA"
+
+    @staticmethod
+    def _codon_for_aa_char(ch: str) -> str:
+        return AA_TO_DEFAULT_CODON.get(ch.upper(), "NNN")
+
+    def _codon_tracking_active(self) -> bool:
+        return (
+            self._nt_backup is not None
+            and self._translated_codons is not None
+            and self._translated_aa_snapshot is not None
+            and len(self._translated_codons) == len(self.seq)
+            and self.seq == self._translated_aa_snapshot
+        )
+
+    def insert_residue(self, col: int, ch: str) -> None:
+        """Insert a residue or gap at `col`, keeping toggled-protein codon mapping in sync."""
+        pos = max(0, col)
+        tracking = self._codon_tracking_active()
+        while len(self.seq) < pos:
+            self.seq.append("-")
+            if tracking:
+                assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+                self._translated_codons.append("---")
+                self._translated_aa_snapshot.append("-")
+        self.seq.insert(pos, ch)
+        if tracking:
+            assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+            self._translated_codons.insert(pos, self._codon_for_aa_char(ch))
+            self._translated_aa_snapshot.insert(pos, ch)
+
+    def set_residue(self, col: int, ch: str) -> None:
+        """Overwrite residue at `col`, keeping toggled-protein codon mapping in sync."""
+        pos = max(0, col)
+        tracking = self._codon_tracking_active()
+        while len(self.seq) <= pos:
+            self.seq.append("-")
+            if tracking:
+                assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+                self._translated_codons.append("---")
+                self._translated_aa_snapshot.append("-")
+        if self.seq[pos] != ch:
+            self.seq[pos] = ch
+            if tracking:
+                assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+                self._translated_codons[pos] = self._codon_for_aa_char(ch)
+                self._translated_aa_snapshot[pos] = ch
+
+    def delete_range(self, start: int, end: int) -> bool:
+        """Delete slice `seq[start:end]`, keeping toggled-protein codon mapping in sync."""
+        s = max(0, start)
+        e = max(s, end)
+        if s >= len(self.seq) or s >= e:
+            return False
+        tracking = self._codon_tracking_active()
+        del self.seq[s:e]
+        if tracking:
+            assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+            del self._translated_codons[s:e]
+            del self._translated_aa_snapshot[s:e]
+        return True
+
+    def splice_residues(self, col: int, chars: list[str], overwrite: bool = False) -> None:
+        """Insert or overwrite `chars` at `col`, keeping toggled-protein codon mapping in sync."""
+        if not chars:
+            return
+        pos = max(0, col)
+        tracking = self._codon_tracking_active()
+        while len(self.seq) < pos:
+            self.seq.append("-")
+            if tracking:
+                assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+                self._translated_codons.append("---")
+                self._translated_aa_snapshot.append("-")
+        if overwrite:
+            end_col = pos + len(chars)
+            while len(self.seq) < end_col:
+                self.seq.append("-")
+                if tracking:
+                    assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+                    self._translated_codons.append("---")
+                    self._translated_aa_snapshot.append("-")
+            for offset, ch in enumerate(chars):
+                idx = pos + offset
+                if self.seq[idx] != ch:
+                    self.seq[idx] = ch
+                    if tracking:
+                        assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+                        self._translated_codons[idx] = self._codon_for_aa_char(ch)
+                        self._translated_aa_snapshot[idx] = ch
+        else:
+            self.seq[pos:pos] = list(chars)
+            if tracking:
+                assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+                self._translated_codons[pos:pos] = [self._codon_for_aa_char(ch) for ch in chars]
+                self._translated_aa_snapshot[pos:pos] = list(chars)
+
+    def degap(self) -> int:
+        """Remove all '-' and '.' gap characters, keeping toggled-protein codon mapping in sync."""
+        tracking = self._codon_tracking_active()
+        keep_indices = [i for i, ch in enumerate(self.seq) if ch not in ("-", ".")]
+        removed = len(self.seq) - len(keep_indices)
+        if removed == 0:
+            return 0
+        self.seq = [self.seq[i] for i in keep_indices]
+        if tracking:
+            assert self._translated_codons is not None and self._translated_aa_snapshot is not None
+            self._translated_codons = [self._translated_codons[i] for i in keep_indices]
+            self._translated_aa_snapshot = [self._translated_aa_snapshot[i] for i in keep_indices]
+        return removed
 
     def toggle_translation(self, cursor_col: int) -> int:
         """Translate nucleic acid in place or revert toggled protein back to nucleic acid."""
@@ -493,15 +614,19 @@ class SequenceRecord:
             orig_anns = [a.clone() for a in self.annotations]
             s = self.sequence_str.replace("U", "T")
             aa: list[str] = []
+            codons: list[str] = []
             for i in range(0, len(s) - 2, 3):
-                codon = s[i : i + 3]
-                if "-" in codon or "." in codon:
+                raw_codon = "".join(orig_nt[i : i + 3])
+                codon_t = s[i : i + 3]
+                codons.append(raw_codon)
+                if "-" in codon_t or "." in codon_t:
                     aa.append("-")
                 else:
-                    aa.append(CODON_TABLE.get(codon, "X"))
+                    aa.append(CODON_TABLE.get(codon_t, "X"))
             self.seq = aa
             self._nt_backup = (orig_nt, orig_anns)
             self._translated_aa_snapshot = list(aa)
+            self._translated_codons = codons
             self.molecule_type = "AA"
             for ann in self.annotations:
                 if ann.segments:
@@ -520,27 +645,36 @@ class SequenceRecord:
         else:
             orig_nt, orig_anns = self._nt_backup
             aa_snap = self._translated_aa_snapshot or []
-            if self.seq == aa_snap:
-                self.seq = list(orig_nt)
-                self.annotations = [a.clone() for a in orig_anns]
+            codons = self._translated_codons
+            if codons is None:
+                codons = ["".join(orig_nt[i : i + 3]) for i in range(0, len(orig_nt) - 2, 3)]
+
+            rebuilt_nt: list[str] = []
+            if self.seq == aa_snap and len(codons) == len(self.seq):
+                for codon in codons:
+                    rebuilt_nt.extend(list(codon))
             else:
-                rebuilt_nt: list[str] = []
-                for idx, aa_ch in enumerate(self.seq):
-                    if (
-                        idx < len(aa_snap)
-                        and aa_ch == aa_snap[idx]
-                        and (idx * 3 + 3) <= len(orig_nt)
-                    ):
-                        rebuilt_nt.extend(orig_nt[idx * 3 : idx * 3 + 3])
-                    else:
-                        rebuilt_nt.extend(list(AA_TO_DEFAULT_CODON.get(aa_ch, "NNN")))
-                remainder = len(orig_nt) % 3
-                if remainder and len(self.seq) == len(aa_snap):
-                    rebuilt_nt.extend(orig_nt[-remainder:])
-                self.seq = rebuilt_nt
-                self.annotations = [a.clone() for a in orig_anns]
+                matcher = difflib.SequenceMatcher(None, aa_snap, self.seq, autojunk=False)
+                for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                    if tag == "equal":
+                        for k in range(i1, i2):
+                            if k < len(codons):
+                                rebuilt_nt.extend(list(codons[k]))
+                            else:
+                                rebuilt_nt.extend(list(self._codon_for_aa_char(self.seq[j1 + (k - i1)])))
+                    elif tag in ("insert", "replace"):
+                        for aa_ch in self.seq[j1:j2]:
+                            rebuilt_nt.extend(list(self._codon_for_aa_char(aa_ch)))
+                    # tag == "delete": omit the deleted codons / codon gaps
+
+            remainder = len(orig_nt) % 3
+            if remainder and self.seq:
+                rebuilt_nt.extend(orig_nt[-remainder:])
+            self.seq = rebuilt_nt
+            self.annotations = [a.clone() for a in orig_anns]
             self._nt_backup = None
             self._translated_aa_snapshot = None
+            self._translated_codons = None
             self._is_protein = False
             self.molecule_type = "RNA" if "U" in self.seq else "DNA"
             return min(len(self.seq), c * 3)

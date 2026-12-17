@@ -2,7 +2,7 @@
 
 > **Auto-generated** by `scripts/generate_module_index.py`. Do not hand-edit; re-run the script after adding or refactoring modules.
 
-**Snapshot totals:** `74` Python modules (`29,516` lines) in `src/pybioedit/`, `11` JavaScript modules (`1,263` lines) in `browser-extension/`.
+**Snapshot totals:** `74` Python modules (`29,643` lines) in `src/pybioedit/`, `11` JavaScript modules (`1,263` lines) in `browser-extension/`.
 
 ---
 
@@ -29,7 +29,7 @@
 | `src/pybioedit/config/preferences.py` | 222 | Persistent user preferences for appearance, color palettes, external tools, and shortcuts. | **UserPreferences** (resolved_ui_theme(), resolved_nuc_colors(), resolved_aa_colors(), get_tool_path(), clone(), to_dict(), +1 more); `get_preferences_path()`; `load_preferences(path)`; `save_preferences(prefs, path)` |
 | `src/pybioedit/config/themes.py` | 218 | Color schemes and UI appearance themes for PyBioEdit. | — |
 
-## `src/pybioedit/models/` (9 files, 3,779 lines)
+## `src/pybioedit/models/` (9 files, 3,913 lines)
 
 | Module | Lines | Summary | Public Classes & Functions |
 | :--- | ---: | :--- | :--- |
@@ -41,14 +41,14 @@
 | `src/pybioedit/models/map_layout.py` | 635 | Pure geometry layout solver & restriction enzyme filtering for linear and circular maps. | **MapFeatureArc**; **MapEnzymeTick**; **CircularMapLayout**; **LinearFeatureBox**; **LinearMapLayout**; `filter_restriction_sites(record, cutter_mode, overhang_filter, include_methylation_blocked, enzyme_names, use_biopython)`; `build_circular_map_layout(record, width, height, sites, visible_feature_indices)`; `build_linear_map_layout(record, width, height, sites, visible_feature_indices)` |
 | `src/pybioedit/models/restriction.py` | 1178 | Pure-Python restriction enzyme catalog, scanner, category filter, and digest calculator. | **RestrictionEnzyme** (overhang(), effective_site_len(), is_degenerate(), is_type_iis(), is_palindromic(), cut_signature(), +1 more); **EnzymeScanResult** (all_sites()); **DigestFragment**; **DigestResult**; **DiagnosticDigestSuggestion** (digest_label(), sizes_a(), sizes_b()); `revcomp_iupac(seq)`; `iupac_to_regex(motif)`; `deduplicate_enzymes(enzymes)`; `get_enzyme_catalog(deduplicate_isoschizomers, use_biopython)`; `scan_restriction_enzymes(record, enzymes, deduplicate_isoschizomers, use_biopython)`; `enzyme_matches_category(enz, cut_count, category, max_cuts)`; `filter_enzymes_by_category(scan, category, max_cuts, cutting_only_for_site_categories)`; `search_enzymes(query, enzymes)`; *+5 more funcs* |
 | `src/pybioedit/models/search.py` | 260 | Pure-Python sequence search engine supporting Exact, IUPAC Ambiguity, and Regex modes. | **SearchMatch**; `reverse_complement_iupac(seq)`; `iupac_to_regex(pattern, is_protein)`; `search_records(records, query, mode, search_forward, search_revcomp, target_indices, seq_type, ignore_gaps, overlapping)` |
-| `src/pybioedit/models/sequence.py` | 546 | Core sequence, annotation, circular topology, and restriction site models. | **RestrictionSite**; **SequenceAnnotation** (is_primer(), resolved_segments(), clone(), ungapped_to_gapped_span()); **SequenceRecord** (from_str(), clone(), sequence_str(), ungapped_sequence_str(), ungapped_length(), is_circular(), +9 more) |
+| `src/pybioedit/models/sequence.py` | 680 | Core sequence, annotation, circular topology, and restriction site models. | **RestrictionSite**; **SequenceAnnotation** (is_primer(), resolved_segments(), clone(), ungapped_to_gapped_span()); **SequenceRecord** (from_str(), clone(), sequence_str(), ungapped_sequence_str(), ungapped_length(), is_circular(), +14 more) |
 
-## `src/pybioedit/controllers/` (4 files, 896 lines)
+## `src/pybioedit/controllers/` (4 files, 878 lines)
 
 | Module | Lines | Summary | Public Classes & Functions |
 | :--- | ---: | :--- | :--- |
 | `src/pybioedit/controllers/__init__.py` | 7 | Toolkit-agnostic headless controllers for PyBioEdit editors and tools. | — |
-| `src/pybioedit/controllers/alignment_controller.py` | 477 | Toolkit-agnostic AlignmentController managing sequence records, undo/redo, selection, and editing. | **AlignmentController** (max_cols(), push_undo(), undo(), redo(), mark_clean(), mark_dirty(), +16 more) |
+| `src/pybioedit/controllers/alignment_controller.py` | 459 | Toolkit-agnostic AlignmentController managing sequence records, undo/redo, selection, and editing. | **AlignmentController** (max_cols(), push_undo(), undo(), redo(), mark_clean(), mark_dirty(), +16 more) |
 | `src/pybioedit/controllers/seq_editor_controller.py` | 285 | Toolkit-agnostic SequenceEditorController for single-sequence editing, undo/redo, and annotations. | **SequenceEditorController** (push_undo(), undo(), redo(), mark_clean(), mark_dirty(), normalized_selection(), +9 more) |
 | `src/pybioedit/controllers/trace_controller.py` | 127 | Toolkit-agnostic TraceController for Sanger chromatogram peak editing and trimming. | **TraceController** (infer_dominant_base_at_sample(), change_base_call(), add_base_at_sample(), delete_selected_peak(), reverse_complement(), auto_trim_quality(), +2 more) |
 
@@ -89,7 +89,7 @@
 | `src/pybioedit/tools/remote/uniprot.py` | 193 | UniProtKB REST API client for annotated protein sequence imports. | **UniProtImportTool** (run()); `normalize_uniprot_accessions(raw_ids)`; `parse_uniprot_entry_json(entry)` |
 | `src/pybioedit/tools/vienna_rna.py` | 926 | Local ViennaRNA Package CLI wrapper (RNAfold, RNAalifold, RNAcofold, RNAplot). | **RnaFoldOptions** (from_params(), to_params(), build_cli_args()); **RnaBasePair**; **RnaStem**; **RnaFoldOutput**; **ViennaRnaTool** (resolve_binary(), run(), execute_in_workdir()); `find_viennarna_executable(binary_name, configured_path)`; `detect_viennarna_installation(configured_path)`; `get_viennarna_version(executable)`; `sanitize_rna_sequence(raw, keep_gaps)`; `parse_dot_bracket_pairs(sequence, structure)`; `extract_stems_from_pairs(pairs, min_length)`; `parse_rnafold_stdout(stdout, mode)`; `sanitize_rnaplot_svg(svg_text)`; *+3 more funcs* |
 
-## `src/pybioedit/ui_qt/` (21 files, 13,072 lines)
+## `src/pybioedit/ui_qt/` (21 files, 13,083 lines)
 
 | Module | Lines | Summary | Public Classes & Functions |
 | :--- | ---: | :--- | :--- |
@@ -104,7 +104,7 @@
 | `src/pybioedit/ui_qt/find_dialog.py` | 274 | Reusable non-modal PySide6 Find dialog for Alignment and Sequence Editor windows. | **QtFindDialog** (open_with_query(), find_next(), find_previous()) |
 | `src/pybioedit/ui_qt/gel_canvas.py` | 435 | Reusable PySide6 Gel Electrophoresis Canvas and Custom Size Standard Manager. | **QtGelCanvas** (set_data(), set_selected_band(), paintEvent(), mouseMoveEvent(), mousePressEvent()); **QtCustomLadderDialog** |
 | `src/pybioedit/ui_qt/icons.py` | 310 | Centralized theme-aware custom SVG + QtAwesome (MDI6) icon registry and QIcon loader. | `get_app_icon_path()`; `get_custom_svg_icon_path(action_key)`; `get_app_icon()`; `is_dark_ui_theme(theme_name)`; `resolve_icon_colors(theme_name)`; `apply_qt_theme_palette(app, theme_name)`; `get_qicon(action_key, color, color_disabled, theme_name)` |
-| `src/pybioedit/ui_qt/main_window.py` | 1888 | PySide6 QMainWindow shell for PyBioEdit with QtAwesome toolbar icons and full alignment parity. | **QtEntropyPlotDialog** (refresh_icons()); **QtMainWindow** (refresh_icons(), dragEnterEvent(), dragMoveEvent(), dropEvent(), closeEvent(), open_records_or_reuse(), +57 more); `build_connector_selection_payload(windows, active_window, doc_id)`; `launch_qt_app(files)` |
+| `src/pybioedit/ui_qt/main_window.py` | 1899 | PySide6 QMainWindow shell for PyBioEdit with QtAwesome toolbar icons and full alignment parity. | **QtEntropyPlotDialog** (refresh_icons()); **QtMainWindow** (refresh_icons(), dragEnterEvent(), dragMoveEvent(), dropEvent(), closeEvent(), open_records_or_reuse(), +57 more); `build_connector_selection_payload(windows, active_window, doc_id)`; `launch_qt_app(files)` |
 | `src/pybioedit/ui_qt/plasmid_map_window.py` | 827 | PySide6 Plasmid / Feature Map Window with non-overlapping labels, feature/enzyme tables, and SVG export. | **QtMapFeatureSelectionDialog** (map_visible_indices(), table_visible_indices()); **QtPlasmidMapWindow** (refresh_icons(), open_feature_selector(), open_enzyme_selector(), adjust_zoom(), set_zoom(), export_svg()) |
 | `src/pybioedit/ui_qt/preferences_dialog.py` | 350 | PySide6 tabbed Preferences dialog for Appearance, Color Schemes, External Tools, and Shortcuts. | **QtPreferencesDialog** |
 | `src/pybioedit/ui_qt/primer3_dialog.py` | 781 | PySide6 5-tab Primer3 Options Dialog matching the Tkinter Primer3Plus layout. | **QtPrimer3MainTab** (set_record(), reset_from_config(), apply_to_config()); **QtPrimer3Dialog** |

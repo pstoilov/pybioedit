@@ -150,14 +150,10 @@ class AlignmentController:
             for r in rows:
                 rec = self.records[r]
                 if overwrite:
-                    while len(rec.seq) <= c1:
-                        rec.seq.append("-")
                     for c in range(c0, c1 + 1):
-                        rec.seq[c] = ch
+                        rec.set_residue(c, ch)
                 else:
-                    while len(rec.seq) < c0:
-                        rec.seq.append("-")
-                    rec.seq.insert(c0, ch)
+                    rec.insert_residue(c0, ch)
             if not overwrite:
                 self.block_selection = (r0, r1, c0 + 1, c1 + 1)
                 self.cursor_col = c0 + 1
@@ -180,12 +176,10 @@ class AlignmentController:
         col = max(0, self.cursor_col)
         for r in target_rows:
             rec = self.records[r]
-            while len(rec.seq) < col:
-                rec.seq.append("-")
             if overwrite and col < len(rec.seq):
-                rec.seq[col] = ch
+                rec.set_residue(col, ch)
             else:
-                rec.seq.insert(col, ch)
+                rec.insert_residue(col, ch)
         self.cursor_col = col + 1
         return True
 
@@ -202,8 +196,7 @@ class AlignmentController:
             changed = False
             for r in rows:
                 rec = self.records[r]
-                if c0 < len(rec.seq):
-                    del rec.seq[c0 : c1 + 1]
+                if rec.delete_range(c0, c1 + 1):
                     changed = True
             if not changed:
                 self.undo_stack.pop()
@@ -232,8 +225,7 @@ class AlignmentController:
         self.push_undo()
         for r in target_rows:
             rec = self.records[r]
-            if target_col < len(rec.seq):
-                rec.seq.pop(target_col)
+            rec.delete_range(target_col, target_col + 1)
         if backspace:
             self.cursor_col = max(0, self.cursor_col - 1)
         return True
@@ -249,17 +241,17 @@ class AlignmentController:
         if delta > 0:
             self.push_undo()
             for _ in range(delta):
-                rec.seq.insert(pos, "-")
+                rec.insert_residue(pos, "-")
             return True
         # delta < 0: remove up to abs(delta) gaps at or immediately before pos
         removed = 0
         self.push_undo()
         for _ in range(abs(delta)):
             if pos < len(rec.seq) and rec.seq[pos] == "-":
-                rec.seq.pop(pos)
+                rec.delete_range(pos, pos + 1)
                 removed += 1
             elif pos > 0 and rec.seq[pos - 1] == "-":
-                rec.seq.pop(pos - 1)
+                rec.delete_range(pos - 1, pos)
                 pos -= 1
                 removed += 1
             else:
@@ -295,15 +287,14 @@ class AlignmentController:
             r0, r1, c0, c1 = blk
             for r in range(r0, r1 + 1):
                 rec = self.records[r]
-                if not rec.locked and c0 < len(rec.seq):
-                    del rec.seq[c0 : c1 + 1]
+                if not rec.locked and rec.delete_range(c0, c1 + 1):
                     changed = True
             self.block_selection = None
             self.cursor_col = c0
         else:
             rec = self.records[self.cursor_row]
             if not rec.locked and 0 <= self.cursor_col < len(rec.seq):
-                rec.seq.pop(self.cursor_col)
+                rec.delete_range(self.cursor_col, self.cursor_col + 1)
                 changed = True
         if not changed:
             self.undo_stack.pop()
@@ -326,15 +317,7 @@ class AlignmentController:
             if rec.locked:
                 continue
             col = max(0, self.cursor_col)
-            while len(rec.seq) < col:
-                rec.seq.append("-")
-            if overwrite:
-                end_col = col + len(chunk)
-                if end_col > len(rec.seq):
-                    rec.seq.extend(["-"] * (end_col - len(rec.seq)))
-                rec.seq[col:end_col] = list(chunk)
-            else:
-                rec.seq[col:col] = list(chunk)
+            rec.splice_residues(col, list(chunk), overwrite=overwrite)
             changed = True
         if not changed:
             self.undo_stack.pop()
@@ -360,7 +343,7 @@ class AlignmentController:
         if not rows:
             return (0, 0)
 
-        targets: list[tuple[int, list[str], int]] = []
+        targets: list[int] = []
         total_removed = 0
         for row in rows:
             if not (0 <= row < len(self.records)):
@@ -368,18 +351,17 @@ class AlignmentController:
             rec = self.records[row]
             if rec.locked:
                 continue
-            degapped = [ch for ch in rec.seq if ch not in ("-", ".")]
-            removed = len(rec.seq) - len(degapped)
+            removed = sum(1 for ch in rec.seq if ch in ("-", "."))
             if removed > 0:
-                targets.append((row, degapped, removed))
+                targets.append(row)
                 total_removed += removed
 
         if not targets:
             return (0, 0)
 
         self.push_undo()
-        for row, degapped, _removed in targets:
-            self.records[row].seq = degapped
+        for row in targets:
+            self.records[row].degap()
         self.block_selection = None
         self.block_drag_anchor = None
         if 0 <= self.cursor_row < len(self.records):
