@@ -1217,11 +1217,22 @@ class QtMainWindow(QMainWindow):
         if not rows:
             return
         self.controller.push_undo()
+        orig_col = self.controller.cursor_col
+        new_cursor_col: int | None = None
         for r in rows:
             rec = self.controller.records[r]
             if not rec.locked:
-                rec.toggle_translation(self.controller.cursor_col)
+                mapped_col = rec.toggle_translation(orig_col)
+                if r == self.controller.cursor_row or new_cursor_col is None:
+                    new_cursor_col = mapped_col
+        if new_cursor_col is not None:
+            self.controller.cursor_col = new_cursor_col
+            self.controller.block_selection = None
+            self.controller.block_drag_anchor = None
         self._refresh_canvas()
+        if new_cursor_col is not None:
+            self.canvas.ensure_cell_visible(self.controller.cursor_row, new_cursor_col)
+            self.canvas.viewport().update()
 
     def translate_alignment(self, frame: int) -> None:
         if not self.controller.records:
