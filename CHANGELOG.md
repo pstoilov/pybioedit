@@ -8,6 +8,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [1.2.0] - 2026-12-15
 
 ### Added
+* **Microsoft Store MSIX Packaging & DPI Manifest:** Added `packaging/msix/AppxManifest.xml.template`, `scripts/build_msix.py`, `packaging/windows/PyBioEdit.exe.manifest` (`PerMonitorV2`), and automated Windows MSIX builds in `.github/workflows/build.yml`.
+* **GPLv3 License & Privacy Policy:** Added GNU GPL v3 (`LICENSE`, `GPL-3.0-or-later` in `pyproject.toml`) and `docs/PRIVACY.md` covering both PyBioEdit and the PyBioEdit Connector browser extension.
 * **Custom App & Theme-Aware Action Icons:** Bundled cross-platform application icons and custom 24×24 theme-aware SVG icons (`tool.digest`, `tool.viennarna`, `seq.revcomp`, etc.), wired across File/Sequence/Tools menus, the sequence row context menu, and child window toolbars with live light/dark theme refresh.
 * **Trace Viewer In-Place Drag-and-Drop & Unsaved-Edit Protection:** Enabled Wayland-safe drag-and-drop on `QtChromatogramWindow` (`load_trace_path()`) so dropping `.ab1`/`.abi`/`.scf` files replaces the active chromatogram in place, with dirty `*` title tracking and confirmation dialogs before discarding unsaved base edits or trims on trace replacement or window close (`closeEvent`).
 * **Browser Connector Replace / Append & Selected BLAST Hits:** Added **Replace** and **Append** buttons for multi-FASTA web forms (NCBI BLAST, UCSC BLAT) and support for importing only checked alignments from NCBI BLAST result pages.
