@@ -1,6 +1,6 @@
 # PyBioEdit
 
-Cross-platform sequence alignment, molecular cloning, and Sanger chromatogram (`.ab1`/`.abi`/`.scf`) editor built with Python and PySide6 (Qt6).
+Cross-platform sequence alignment, molecular cloning, and Sanger chromatogram (`.ab1`/`.abi`/`.scf`) editor built with Python and PySide6 (Qt6). PyBioEdit is inspired by Tom Hall's BioEdit biological sequence alignment editor.
 
 ## Downloads & Install
 
