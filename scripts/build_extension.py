@@ -10,13 +10,13 @@ import zipfile
 from pathlib import Path
 
 GECKO_ADDON_ID = "connector@pybioedit.org"
-GECKO_MIN_VERSION = "109.0"
+GECKO_MIN_VERSION = "142.0"
 
 _IGNORED_NAMES = {".DS_Store", "Thumbs.db", "__pycache__"}
 
 
 def build_firefox_manifest(base_manifest: dict) -> dict:
-    """Transform the shared Chromium MV3 manifest into a Firefox 109+ MV3 manifest."""
+    """Transform the shared Chromium MV3 manifest into a desktop Firefox 142+ MV3 manifest."""
     ff = copy.deepcopy(base_manifest)
     bg = ff.get("background")
     if isinstance(bg, dict) and "service_worker" in bg:
