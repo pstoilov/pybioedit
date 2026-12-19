@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+* **Browser Connector Protein Molecule Detection & NCBI BLAST:** Fixed protein sequences loaded from FASTA and alignment files being reported to the browser extension as `"dna"` (`_connector_record_molecule()`), and skipped redundant molecule-mismatch warnings on NCBI BLAST (`injectMolecule: "any"`).
+
 ## [1.2.0] - 2026-12-15
 
 ### Added
