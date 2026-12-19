@@ -116,7 +116,9 @@ class TestNcbiGeneAndFirefoxExtension(unittest.TestCase):
                 self.assertNotIn("service_worker", f_man["background"])
                 gecko = f_man["browser_specific_settings"]["gecko"]
                 self.assertEqual(gecko["id"], "connector@pybioedit.org")
+                self.assertEqual(gecko["strict_min_version"], "142.0")
                 self.assertEqual(gecko["data_collection_permissions"], {"required": ["none"]})
+                self.assertNotIn("gecko_android", f_man["browser_specific_settings"])
                 self.assertIn("translators/ncbi_gene.js", zf.namelist())
 
 
