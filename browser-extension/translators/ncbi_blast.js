@@ -23,13 +23,7 @@ globalThis.PyBioEditTranslators.push({
   detect: (doc, url) => {
     const params = new URL(url).searchParams;
     const rid = params.get("RID") || doc.querySelector("input[name='RID']")?.value || "";
-    const program = (
-      params.get("PROGRAM") ||
-      doc.querySelector("input[name='PROGRAM']")?.value ||
-      "blastn"
-    ).toLowerCase();
     const canInject = Boolean(doc.querySelector("#seq"));
-    const injectMolecule = program === "blastp" || program === "tblastn" ? "protein" : "dna";
     const selectedAccs = rid ? getSelectedBlastAccessions(doc) : [];
     const extractLabel = rid
       ? (selectedAccs.length > 0
@@ -39,7 +33,7 @@ globalThis.PyBioEditTranslators.push({
     return {
       canInject,
       supportsMultiple: true,
-      injectMolecule,
+      injectMolecule: "any",
       canExtract: Boolean(rid),
       extractLabel
     };

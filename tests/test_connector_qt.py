@@ -31,6 +31,7 @@ class TestConnectorQtWiring(unittest.TestCase):
         self.assertIn("from ..connector_qt import ConnectorBridge", src)
         self.assertIn("def get_selection_for_connector(", src)
         self.assertIn("def handle_browser_import(", src)
+        self.assertIn("def _connector_record_molecule(", src)
         self.assertIn("def build_connector_selection_payload(", src)
         self.assertIn("def _start_app_connector(", src)
         self.assertIn("app.aboutToQuit.connect(bridge.stop)", src)
@@ -151,6 +152,37 @@ class TestConnectorQtWiring(unittest.TestCase):
         self.assertEqual(len(launched_jobs), 1)
         self.assertEqual(launched_jobs[0][0], "ncbi_blast")
         self.assertEqual(launched_jobs[0][1].params["rid"], "ABC123")
+
+
+    def test_ncbi_blast_translator_skips_molecule_warning(self) -> None:
+        nb_path = Path(__file__).resolve().parents[1] / "browser-extension" / "translators" / "ncbi_blast.js"
+        nb_src = nb_path.read_text(encoding="utf-8")
+        self.assertIn('injectMolecule: "any"', nb_src)
+
+    def test_protein_fasta_selection_reports_protein_molecule_when_pyside6_installed(self) -> None:
+        if importlib.util.find_spec("PySide6") is None:
+            self.skipTest("PySide6 not installed in this environment")
+
+        from PySide6.QtWidgets import QApplication
+        from pybioedit.ui_qt.main_window import QtMainWindow, _connector_record_molecule
+
+        _ = QApplication.instance() or QApplication([])
+        # Protein record loaded from FASTA defaults to molecule_type="DNA", is_toggled_protein=False
+        prot_rec = SequenceRecord.from_str("TP53_HUMAN", "MEEPQSDPSVEPPLSQETFSDLWKLLPENNVLSPLPS")
+        self.assertFalse(prot_rec.is_toggled_protein)
+        self.assertEqual(_connector_record_molecule(prot_rec), "protein")
+
+        dna_rec = SequenceRecord.from_str("TP53_CDS", "ATGGAGGAGCCGCAGTCAGATCCTAGCGTCGAG")
+        self.assertEqual(_connector_record_molecule(dna_rec), "dna")
+
+        win = QtMainWindow(records=[prot_rec])
+        try:
+            payload = win.get_selection_for_connector()
+            self.assertEqual(payload["active"]["molecule"], "protein")
+            self.assertEqual(payload["selected"][0]["molecule"], "protein")
+            self.assertEqual(payload["open_documents"][0]["molecule"], "protein")
+        finally:
+            win.close()
 
 
 if __name__ == "__main__":

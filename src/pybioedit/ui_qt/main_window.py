@@ -1701,6 +1701,17 @@ class QtMainWindow(QMainWindow):
         self._launch_tool_runner(plugin, spec, title_override=display_label)
 
 
+def _connector_record_molecule(rec: SequenceRecord, canvas_seq_type: str | None = None) -> str:
+    """Return ``"protein"`` or ``"dna"`` for a record exposed to the browser connector."""
+    if rec.is_toggled_protein:
+        return "protein"
+    if (canvas_seq_type or "").strip().upper() in ("AA", "PROTEIN"):
+        return "protein"
+    if infer_sequence_type([rec]) == "AA":
+        return "protein"
+    return "dna"
+
+
 def build_connector_selection_payload(
     windows: list[QtMainWindow],
     active_window: QtMainWindow | None = None,
@@ -1712,9 +1723,10 @@ def build_connector_selection_payload(
     explicit_row: int | None = None
 
     for w_idx, win in enumerate(windows):
+        win_seq_type = getattr(getattr(win, "canvas", None), "seq_type", None)
         for r_idx, rec in enumerate(win.controller.records):
             rec_id = f"{w_idx}:{r_idx}"
-            molecule = "protein" if rec.is_toggled_protein else "dna"
+            molecule = _connector_record_molecule(rec, win_seq_type)
             open_docs.append(
                 {
                     "id": rec_id,
@@ -1753,6 +1765,7 @@ def build_connector_selection_payload(
             target_rows = [max(0, min(target_win.controller.cursor_row, len(records) - 1))]
 
     win_idx = windows.index(target_win) if target_win in windows else 0
+    target_seq_type = getattr(getattr(target_win, "canvas", None), "seq_type", None)
     selected_items: list[dict] = []
 
     for row_idx in target_rows:
@@ -1772,7 +1785,7 @@ def build_connector_selection_payload(
             {
                 "id": f"{win_idx}:{row_idx}",
                 "name": rec.name,
-                "molecule": "protein" if rec.is_toggled_protein else "dna",
+                "molecule": _connector_record_molecule(rec, target_seq_type),
                 "topology": getattr(rec, "topology", "linear"),
                 "is_subselection": is_sub,
                 "range": seq_range,
