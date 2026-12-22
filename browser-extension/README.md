@@ -2,6 +2,11 @@
 
 A lightweight Manifest V3 browser extension that bridges online bioinformatics tools (such as NCBI BLAST and the UCSC Genome Browser) with the local PyBioEdit desktop application.
 
+## Install
+
+* **Chrome / Edge / Brave:** [PyBioEdit Connector on the Chrome Web Store](https://chromewebstore.google.com/detail/pybioedit-connector/epfagpjdibpkjinldpejommoalpljlkj)
+* **Firefox (109+):** [PyBioEdit Connector on Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/pybioedit-connector/)
+
 ## Local Installation (Development)
 
 ### Chrome / Edge

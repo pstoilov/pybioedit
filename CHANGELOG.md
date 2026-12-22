@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+* **Official Store Distribution:** Published PyBioEdit to the [Microsoft Store](https://apps.microsoft.com/detail/9n4lbfb9qgvk?hl=en-US&gl=US) and **PyBioEdit Connector** to the [Chrome Web Store](https://chromewebstore.google.com/detail/pybioedit-connector/epfagpjdibpkjinldpejommoalpljlkj) and [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pybioedit-connector/).
+
 ### Fixed
 * **Browser Connector Protein Molecule Detection & NCBI BLAST:** Fixed protein sequences loaded from FASTA and alignment files being reported to the browser extension as `"dna"` (`_connector_record_molecule()`), and skipped redundant molecule-mismatch warnings on NCBI BLAST (`injectMolecule: "any"`).
 

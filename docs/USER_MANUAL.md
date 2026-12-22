@@ -7,13 +7,15 @@ A progressive guide to PyBioEdit—from basic sequence viewing to molecular biol
 ## Part 1: Getting Started
 
 ### Installation
-PyBioEdit can be installed either from prebuilt release binaries in `dist/` or from Python source.
+PyBioEdit can be installed from the Microsoft Store (Windows), standalone prebuilt release binaries, or Python source.
 
-* **Prebuilt Binaries (`dist/`):** Extract the archive for Windows, macOS, or Linux and run the `PyBioEdit` executable. Because release binaries are currently **unsigned**, Windows SmartScreen and macOS Gatekeeper require explicit approval on first launch:
+* **Microsoft Store (Windows — Recommended):** Install from the [Microsoft Store](https://apps.microsoft.com/detail/9n4lbfb9qgvk?hl=en-US&gl=US) for a Store-signed build with automatic updates and no SmartScreen prompts.
+* **Standalone Prebuilt Binaries (GitHub Releases):** Extract the archive for Windows, macOS, or Linux and run the `PyBioEdit` executable. Because standalone release binaries are currently **unsigned**, Windows SmartScreen and macOS Gatekeeper require explicit approval on first launch:
   * **Windows:** Click **More info** -> **Run anyway** (or right-click the `.exe` -> **Properties** -> check **Unblock**).
   * **macOS:** Right-click `PyBioEdit.app` -> **Open**, or allow it under **System Settings -> Privacy & Security -> Open Anyway** (or run `xattr -dr com.apple.quarantine /path/to/PyBioEdit.app`).
   * **Linux:** Run `chmod +x ./PyBioEdit && ./PyBioEdit`.
 * **Source Install:** Requires Python 3.10+ and PySide6 (`pip install -e .`, then launch `pybioedit`).
+* **Browser Connector Extension:** Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/pybioedit-connector/epfagpjdibpkjinldpejommoalpljlkj) (Chrome/Edge/Brave) or [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pybioedit-connector/).
 
 ### Interface Overview
 * **Main Window:** Displays your active sequence alignment or single-sequence workspace, sequence list on the left, ruler and residue canvas on the right, and a status bar showing cursor coordinates, selection length, and browser connector status.

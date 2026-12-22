@@ -6,12 +6,16 @@ Get up and running with PyBioEdit and its browser connector in under 5 minutes.
 
 ## 1. Install & Launch PyBioEdit
 
-### Option A: Prebuilt Binaries (`dist/` — Recommended for Most Users)
+### Option A: Microsoft Store (Windows — Recommended)
 
-Download the prebuilt release package for your operating system from [GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest) (Windows `.zip` or Microsoft Store `.msix`, Ubuntu/openSUSE single-file binary, or macOS `.app` `.zip`), extract it, and launch PyBioEdit.
+Install **PyBioEdit** directly from the [Microsoft Store](https://apps.microsoft.com/detail/9n4lbfb9qgvk?hl=en-US&gl=US). Store installs are signed by Microsoft, update automatically, and launch without Windows SmartScreen prompts.
 
-> **Important Notice — Unsigned Binaries:**
-> Release binaries are currently **unsigned**, which means Windows SmartScreen and macOS Gatekeeper will display a security warning on first launch. You will need to explicitly allow execution:
+### Option B: Standalone Prebuilt Binaries (Linux, macOS, Windows ZIP)
+
+Download the prebuilt release package for your operating system from [GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest) (Windows `.zip`, Ubuntu/openSUSE single-file binary, or macOS `.app` `.zip`), extract it, and launch PyBioEdit.
+
+> **Important Notice — Unsigned Standalone Binaries:**
+> Standalone GitHub Release binaries are currently **unsigned**, which means Windows SmartScreen and macOS Gatekeeper will display a security warning on first launch. On Windows, install from the [Microsoft Store](https://apps.microsoft.com/detail/9n4lbfb9qgvk?hl=en-US&gl=US) to avoid SmartScreen prompts, or explicitly allow execution:
 >
 > * **Windows (SmartScreen):** When *"Windows protected your PC"* appears, click **More info** -> **Run anyway**. Alternatively, right-click `PyBioEdit.exe` -> **Properties** -> check **Unblock** -> **OK**.
 > * **macOS (Gatekeeper):** Right-click (or Control-click) `PyBioEdit.app` -> **Open** -> **Open**. If macOS still blocks it, go to **System Settings -> Privacy & Security** and click **Open Anyway**, or run:
@@ -24,7 +28,7 @@ Download the prebuilt release package for your operating system from [GitHub Rel
 >   ./PyBioEdit
 >   ```
 
-### Option B: Install from Source (Python 3.10+)
+### Option C: Install from Source (Python 3.10+)
 
 ```bash
 git clone https://github.com/pstoilov/pybioedit.git
@@ -56,14 +60,14 @@ pybioedit
 The PyBioEdit Connector extension lets you send sequences directly to web tools (NCBI BLAST, UCSC BLAT, Ensembl BLAST, UniProt) and import annotated sequences back into PyBioEdit with one click.
 
 ### Chrome / Edge / Brave
-1. Download `pybioedit-connector-<version>-chrome.zip` from [GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest) and unzip it (or use the `browser-extension/` folder from a source checkout).
-2. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode** (top-right toggle).
-3. Click **Load unpacked** and select the extracted extension folder.
-4. Pin **PyBioEdit Connector** to your browser toolbar.
+1. Open [PyBioEdit Connector on the Chrome Web Store](https://chromewebstore.google.com/detail/pybioedit-connector/epfagpjdibpkjinldpejommoalpljlkj) and click **Add to Chrome** (or **Get** in Edge/Brave).
+2. Pin **PyBioEdit Connector** to your browser toolbar.
 
 ### Firefox (109+)
-1. Download `pybioedit-connector-<version>-firefox.xpi` from [GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest).
-2. Open `about:addons`, click the gear icon -> **Install Add-on From File...**, and select the `.xpi` file (for unsigned local testing, you can also load `browser-extension/manifest.json` via `about:debugging#/runtime/this-firefox`).
+1. Open [PyBioEdit Connector on Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pybioedit-connector/) and click **Add to Firefox**.
+2. Pin **PyBioEdit Connector** to your browser toolbar.
+
+*(Developers testing local edits can still load `browser-extension/` unpacked via `chrome://extensions` or `about:debugging#/runtime/this-firefox`.)*
 
 ### Verify Connection
 With PyBioEdit running, click the **PyBioEdit Connector** icon in your browser toolbar. You should see a green dot and **`Connected (v...)`**.

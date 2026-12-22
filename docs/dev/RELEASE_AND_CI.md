@@ -77,6 +77,10 @@ Outputs:
    git push origin vX.Y.Z
    ```
 5. *(Optional)* Create a maintenance branch (`git checkout -b release/vX.Y.Z && git push -u origin release/vX.Y.Z`) and update `on.push.branches` in `.github/workflows/build.yml` if maintaining a release line.
+6. **Submit updated packages to the official stores:**
+   * **Microsoft Store** ([listing](https://apps.microsoft.com/detail/9n4lbfb9qgvk?hl=en-US&gl=US)): upload `PyBioEdit-Windows-MSIX-x64` (`.msix`) via Partner Center.
+   * **Chrome Web Store** ([listing](https://chromewebstore.google.com/detail/pybioedit-connector/epfagpjdibpkjinldpejommoalpljlkj)): upload `pybioedit-connector-<version>-chrome.zip`.
+   * **Firefox Add-ons** ([listing](https://addons.mozilla.org/en-US/firefox/addon/pybioedit-connector/)): upload `pybioedit-connector-<version>-firefox.xpi`.
 
 ---
 

@@ -4,16 +4,17 @@ Cross-platform sequence alignment, molecular cloning, and Sanger chromatogram (`
 
 ## Downloads & Install
 
-Download prebuilt binaries and browser extension packages from [GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest):
+Install directly from the official stores (recommended) or download standalone prebuilt binaries from [GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest):
 
-| Platform / Component | Package | Notes |
+| Platform / Component | Source / Package | Notes |
 | :--- | :--- | :--- |
-| **Windows (x64)** | `PyBioEdit-Windows-x64.zip` / `PyBioEdit-<ver>-x64.msix` | Standalone ZIP or Microsoft Store MSIX *(Microsoft Store listing coming soon)* |
+| **Windows (x64 — Recommended)** | [Microsoft Store](https://apps.microsoft.com/detail/9n4lbfb9qgvk?hl=en-US&gl=US) | Store-signed, automatic updates, no SmartScreen warnings |
+| **Windows (x64 — Standalone)** | `PyBioEdit-Windows-x64.zip` ([GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest)) | Portable unsigned ZIP archive |
 | **Linux (Ubuntu x86_64)** | `PyBioEdit-Linux-Ubuntu-x86_64` | Single-file executable (`chmod +x`) |
 | **Linux (openSUSE Leap x86_64)** | `PyBioEdit-Linux-openSUSE-x86_64` | Single-file executable (`chmod +x`) |
 | **macOS (Apple Silicon arm64)** | `PyBioEdit-macOS-arm64.zip` | Extract `PyBioEdit.app` |
-| **Browser Extension (Chrome / Edge / Brave)** | `pybioedit-connector-<ver>-chrome.zip` | Packaged MV3 extension *(Chrome Web Store / Edge Add-ons links coming soon)* |
-| **Browser Extension (Firefox 109+)** | `pybioedit-connector-<ver>-firefox.xpi` | Packaged Firefox add-on *(AMO link coming soon)* |
+| **Browser Extension (Chrome / Edge / Brave)** | [Chrome Web Store](https://chromewebstore.google.com/detail/pybioedit-connector/epfagpjdibpkjinldpejommoalpljlkj) | Official MV3 extension (standalone `.zip` also on GitHub Releases) |
+| **Browser Extension (Firefox 109+)** | [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/pybioedit-connector/) | Official signed add-on (standalone `.xpi` also on GitHub Releases) |
 
 ## Features
 - **Multi-Format Alignment & Sequence I/O:** Reads and writes FASTA, GenBank (`.gb`/`.gbk`), SnapGene (`.dna`), Clustal (`.aln`), PHYLIP (`.phy`), EMBL, FASTQ, Stockholm, and NEXUS, with auto DNA/protein type detection and drag-and-drop support.
@@ -28,8 +29,8 @@ Download prebuilt binaries and browser extension packages from [GitHub Releases]
 
 ## Quick Start (Binaries & Browser Extension)
 
-### 1. Launch Standalone PyBioEdit
-* **Windows:** Extract `PyBioEdit-Windows-x64.zip` and run `PyBioEdit.exe` (if SmartScreen appears on unsigned GitHub binaries, click **More info -> Run anyway**), or install the Microsoft Store MSIX.
+### 1. Install & Launch PyBioEdit
+* **Windows (Recommended):** Install from the [Microsoft Store](https://apps.microsoft.com/detail/9n4lbfb9qgvk?hl=en-US&gl=US) for a Store-signed build with automatic updates and no SmartScreen prompts. Alternatively, extract `PyBioEdit-Windows-x64.zip` from [GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest) and run `PyBioEdit.exe` (click **More info -> Run anyway** if SmartScreen appears).
 * **Linux:**
   ```bash
   chmod +x ./PyBioEdit-Linux-Ubuntu-x86_64
@@ -38,8 +39,9 @@ Download prebuilt binaries and browser extension packages from [GitHub Releases]
 * **macOS:** Extract `PyBioEdit-macOS-arm64.zip`, right-click `PyBioEdit.app` -> **Open** (or run `xattr -dr com.apple.quarantine PyBioEdit.app` if Gatekeeper blocks the unsigned bundle).
 
 ### 2. Install the Browser Connector Extension (Optional)
-* **Chrome / Edge / Brave:** Download `pybioedit-connector-<ver>-chrome.zip` from [GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest), unzip it, open `chrome://extensions` (or `edge://extensions`), enable **Developer mode**, click **Load unpacked**, and select the extracted folder.
-* **Firefox 109+:** Download `pybioedit-connector-<ver>-firefox.xpi` and open it in Firefox (or load via `about:addons` -> gear icon -> **Install Add-on From File...**).
+* **Chrome / Edge / Brave:** Install [PyBioEdit Connector from the Chrome Web Store](https://chromewebstore.google.com/detail/pybioedit-connector/epfagpjdibpkjinldpejommoalpljlkj).
+* **Firefox 109+:** Install [PyBioEdit Connector from Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pybioedit-connector/).
+* *(Manual / developer installs can still load the `.zip` / `.xpi` archives from [GitHub Releases](https://github.com/pstoilov/pybioedit/releases/latest) or `browser-extension/` unpacked.)*
 
 ### 3. Install from Source (Python 3.10+)
 ```bash
