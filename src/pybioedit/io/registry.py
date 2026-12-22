@@ -31,6 +31,7 @@ EXT_TO_FORMAT: dict[str, str] = {
     ".fa": "fasta",
     ".fasta": "fasta",
     ".fas": "fasta",
+    ".fsa": "fasta",
     ".fna": "fasta",
     ".faa": "fasta",
     ".aln": "clustal",

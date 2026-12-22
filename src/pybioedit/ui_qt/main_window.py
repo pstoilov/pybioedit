@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -742,7 +742,7 @@ class QtMainWindow(QMainWindow):
             self,
             "Open Sequence / Alignment File",
             "",
-            "Sequence Files (*.fa *.fasta *.fas *.aln *.gb *.gbk *.embl *.dna *.fastq *.sto *.nex);;All Files (*)",
+            "Sequence Files (*.fa *.fasta *.fas *.fsa *.fna *.faa *.aln *.gb *.gbk *.genbank *.embl *.emb *.dna *.fq *.fastq *.sto *.sth *.nex *.phy);;All Files (*)",
         )
         if not path:
             return False
@@ -764,7 +764,7 @@ class QtMainWindow(QMainWindow):
             self,
             "Import Sequences into Current Window",
             "",
-            "Sequence Files (*.fa *.fasta *.fas *.aln *.gb *.gbk *.embl *.dna *.fastq *.sto *.nex);;All Files (*)",
+            "Sequence Files (*.fa *.fasta *.fas *.fsa *.fna *.faa *.aln *.gb *.gbk *.genbank *.embl *.emb *.dna *.fq *.fastq *.sto *.sth *.nex *.phy);;All Files (*)",
         )
         if not path:
             return
@@ -1892,19 +1892,62 @@ def launch_qt_app(files: list[str] | None = None) -> int:
     prefs = load_preferences()
     apply_qt_theme_palette(app, prefs.ui_theme)
 
+    trace_exts = {".ab1", ".abi", ".scf"}
+    trace_paths: list[str] = []
     windows: list[QtMainWindow] = []
     for path in files or []:
-        if os.path.isfile(path):
-            recs = read_sequence_file(path)
-            if recs:
-                win = QtMainWindow(records=recs, current_file=path, preferences=prefs)
-                win.show()
-                windows.append(win)
+        if not os.path.isfile(path):
+            continue
+        if Path(path).suffix.lower() in trace_exts:
+            trace_paths.append(path)
+            continue
+        recs = read_sequence_file(path)
+        if recs:
+            win = QtMainWindow(records=recs, current_file=path, preferences=prefs)
+            win.show()
+            windows.append(win)
 
     if not windows:
         win = QtMainWindow(preferences=prefs)
         win.show()
         windows.append(win)
+
+    if trace_paths:
+        from ..io.trace_io import read_trace_file
+
+        host_win = windows[0]
+        for tpath in trace_paths:
+            try:
+                chrom = read_trace_file(tpath)
+                host_win._open_chrom_window(chrom)
+            except Exception:
+                pass
+
+    class _FileOpenEventFilter(QObject):
+        def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+            if event.type() == QEvent.Type.FileOpen:
+                fpath = event.file()  # type: ignore[attr-defined]
+                if fpath and os.path.isfile(fpath):
+                    if Path(fpath).suffix.lower() in trace_exts:
+                        try:
+                            from ..io.trace_io import read_trace_file
+
+                            chrom = read_trace_file(fpath)
+                            windows[0]._open_chrom_window(chrom)
+                        except Exception:
+                            pass
+                    else:
+                        recs = read_sequence_file(fpath)
+                        if recs:
+                            opened = windows[0].open_records_or_reuse(recs, current_file=fpath)
+                            if opened not in windows:
+                                windows.append(opened)
+                    return True
+            return super().eventFilter(obj, event)
+
+    file_open_filter = _FileOpenEventFilter(app)
+    app.installEventFilter(file_open_filter)
+    app._pybioedit_file_open_filter = file_open_filter  # type: ignore[attr-defined]
 
     connector = _start_app_connector(app, windows, preferences=prefs)
     app._pybioedit_connector = connector  # type: ignore[attr-defined]

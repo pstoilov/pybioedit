@@ -45,11 +45,18 @@
             <uap:SupportedFileTypes>
               <uap:FileType>.fasta</uap:FileType>
               <uap:FileType>.fa</uap:FileType>
+              <uap:FileType>.fas</uap:FileType>
+              <uap:FileType>.fsa</uap:FileType>
               <uap:FileType>.fna</uap:FileType>
               <uap:FileType>.faa</uap:FileType>
               <uap:FileType>.gb</uap:FileType>
               <uap:FileType>.gbk</uap:FileType>
+              <uap:FileType>.genbank</uap:FileType>
+              <uap:FileType>.embl</uap:FileType>
+              <uap:FileType>.emb</uap:FileType>
               <uap:FileType>.dna</uap:FileType>
+              <uap:FileType>.fq</uap:FileType>
+              <uap:FileType>.fastq</uap:FileType>
               <uap:FileType>.ab1</uap:FileType>
               <uap:FileType>.abi</uap:FileType>
               <uap:FileType>.scf</uap:FileType>
@@ -58,6 +65,7 @@
               <uap:FileType>.phy</uap:FileType>
               <uap:FileType>.phylip</uap:FileType>
               <uap:FileType>.sto</uap:FileType>
+              <uap:FileType>.sth</uap:FileType>
               <uap:FileType>.nex</uap:FileType>
               <uap:FileType>.nexus</uap:FileType>
             </uap:SupportedFileTypes>

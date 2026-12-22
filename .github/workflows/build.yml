@@ -163,6 +163,7 @@ jobs:
             --add-data "src/pybioedit/bin:pybioedit/bin" \
             --osx-bundle-identifier org.pybioedit.PyBioEdit \
             src/pybioedit/__main__.py
+          python scripts/patch_macos_plist.py dist/PyBioEdit.app/Contents/Info.plist
 
       - name: Optional macOS code signing & notarization
         if: runner.os == 'macOS' && env.APPLE_CERT_BASE64 != ''

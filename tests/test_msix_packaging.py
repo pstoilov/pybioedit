@@ -44,8 +44,8 @@ class TestMsixPackaging(unittest.TestCase):
         self.assertIn('Version="1.2.0.0"', xml_str)
         self.assertIn('Executable="PyBioEdit.exe"', xml_str)
         self.assertIn('Name="runFullTrust"', xml_str)
-        self.assertIn(".fasta", xml_str)
-        self.assertIn(".ab1", xml_str)
+        for ext in (".fasta", ".fas", ".fsa", ".genbank", ".embl", ".emb", ".fq", ".fastq", ".sth", ".ab1"):
+            self.assertIn(f">{ext}<", xml_str)
         self.assertTrue(root.tag.endswith("Package"))
 
     def test_stage_msix_layout_creates_manifest_and_assets(self) -> None:
@@ -71,6 +71,12 @@ class TestMsixPackaging(unittest.TestCase):
             for asset_name, _w, _h in mod.STORE_ASSET_SPECS:
                 self.assertTrue((staging / "Assets" / asset_name).is_file(), f"Missing {asset_name}")
 
+
+    def test_fsa_extension_detected_as_fasta(self) -> None:
+        from pybioedit.io.registry import detect_file_format
+
+        self.assertEqual(detect_file_format("sample.fsa"), "fasta")
+        self.assertEqual(detect_file_format("sample.FSA"), "fasta")
 
 if __name__ == "__main__":
     unittest.main()
