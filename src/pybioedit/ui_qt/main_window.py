@@ -1913,12 +1913,10 @@ def launch_qt_app(files: list[str] | None = None) -> int:
         windows.append(win)
 
     if trace_paths:
-        from ..io.trace_io import read_trace_file
-
         host_win = windows[0]
         for tpath in trace_paths:
             try:
-                chrom = read_trace_file(tpath)
+                chrom = load_chromatogram_file(tpath)
                 host_win._open_chrom_window(chrom)
             except Exception:
                 pass
@@ -1930,9 +1928,7 @@ def launch_qt_app(files: list[str] | None = None) -> int:
                 if fpath and os.path.isfile(fpath):
                     if Path(fpath).suffix.lower() in trace_exts:
                         try:
-                            from ..io.trace_io import read_trace_file
-
-                            chrom = read_trace_file(fpath)
+                            chrom = load_chromatogram_file(fpath)
                             windows[0]._open_chrom_window(chrom)
                         except Exception:
                             pass

@@ -2,7 +2,7 @@
 
 > **Auto-generated** by `scripts/generate_module_index.py`. Do not hand-edit; re-run the script after adding or refactoring modules.
 
-**Snapshot totals:** `74` Python modules (`29,700` lines) in `src/pybioedit/`, `11` JavaScript modules (`1,257` lines) in `browser-extension/`.
+**Snapshot totals:** `74` Python modules (`29,696` lines) in `src/pybioedit/`, `11` JavaScript modules (`1,257` lines) in `browser-extension/`.
 
 ---
 
@@ -89,7 +89,7 @@
 | `src/pybioedit/tools/remote/uniprot.py` | 193 | UniProtKB REST API client for annotated protein sequence imports. | **UniProtImportTool** (run()); `normalize_uniprot_accessions(raw_ids)`; `parse_uniprot_entry_json(entry)` |
 | `src/pybioedit/tools/vienna_rna.py` | 926 | Local ViennaRNA Package CLI wrapper (RNAfold, RNAalifold, RNAcofold, RNAplot). | **RnaFoldOptions** (from_params(), to_params(), build_cli_args()); **RnaBasePair**; **RnaStem**; **RnaFoldOutput**; **ViennaRnaTool** (resolve_binary(), run(), execute_in_workdir()); `find_viennarna_executable(binary_name, configured_path)`; `detect_viennarna_installation(configured_path)`; `get_viennarna_version(executable)`; `sanitize_rna_sequence(raw, keep_gaps)`; `parse_dot_bracket_pairs(sequence, structure)`; `extract_stems_from_pairs(pairs, min_length)`; `parse_rnafold_stdout(stdout, mode)`; `sanitize_rnaplot_svg(svg_text)`; *+3 more funcs* |
 
-## `src/pybioedit/ui_qt/` (21 files, 13,139 lines)
+## `src/pybioedit/ui_qt/` (21 files, 13,135 lines)
 
 | Module | Lines | Summary | Public Classes & Functions |
 | :--- | ---: | :--- | :--- |
@@ -104,7 +104,7 @@
 | `src/pybioedit/ui_qt/find_dialog.py` | 274 | Reusable non-modal PySide6 Find dialog for Alignment and Sequence Editor windows. | **QtFindDialog** (open_with_query(), find_next(), find_previous()) |
 | `src/pybioedit/ui_qt/gel_canvas.py` | 435 | Reusable PySide6 Gel Electrophoresis Canvas and Custom Size Standard Manager. | **QtGelCanvas** (set_data(), set_selected_band(), paintEvent(), mouseMoveEvent(), mousePressEvent()); **QtCustomLadderDialog** |
 | `src/pybioedit/ui_qt/icons.py` | 310 | Centralized theme-aware custom SVG + QtAwesome (MDI6) icon registry and QIcon loader. | `get_app_icon_path()`; `get_custom_svg_icon_path(action_key)`; `get_app_icon()`; `is_dark_ui_theme(theme_name)`; `resolve_icon_colors(theme_name)`; `apply_qt_theme_palette(app, theme_name)`; `get_qicon(action_key, color, color_disabled, theme_name)` |
-| `src/pybioedit/ui_qt/main_window.py` | 1955 | PySide6 QMainWindow shell for PyBioEdit with QtAwesome toolbar icons and full alignment parity. | **QtEntropyPlotDialog** (refresh_icons()); **QtMainWindow** (refresh_icons(), dragEnterEvent(), dragMoveEvent(), dropEvent(), closeEvent(), open_records_or_reuse(), +57 more); `build_connector_selection_payload(windows, active_window, doc_id)`; `launch_qt_app(files)` |
+| `src/pybioedit/ui_qt/main_window.py` | 1951 | PySide6 QMainWindow shell for PyBioEdit with QtAwesome toolbar icons and full alignment parity. | **QtEntropyPlotDialog** (refresh_icons()); **QtMainWindow** (refresh_icons(), dragEnterEvent(), dragMoveEvent(), dropEvent(), closeEvent(), open_records_or_reuse(), +57 more); `build_connector_selection_payload(windows, active_window, doc_id)`; `launch_qt_app(files)` |
 | `src/pybioedit/ui_qt/plasmid_map_window.py` | 827 | PySide6 Plasmid / Feature Map Window with non-overlapping labels, feature/enzyme tables, and SVG export. | **QtMapFeatureSelectionDialog** (map_visible_indices(), table_visible_indices()); **QtPlasmidMapWindow** (refresh_icons(), open_feature_selector(), open_enzyme_selector(), adjust_zoom(), set_zoom(), export_svg()) |
 | `src/pybioedit/ui_qt/preferences_dialog.py` | 350 | PySide6 tabbed Preferences dialog for Appearance, Color Schemes, External Tools, and Shortcuts. | **QtPreferencesDialog** |
 | `src/pybioedit/ui_qt/primer3_dialog.py` | 781 | PySide6 5-tab Primer3 Options Dialog matching the Tkinter Primer3Plus layout. | **QtPrimer3MainTab** (set_record(), reset_from_config(), apply_to_config()); **QtPrimer3Dialog** |

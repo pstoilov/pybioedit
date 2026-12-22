@@ -7,8 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 * **Official Store Distribution:** Published PyBioEdit to the [Microsoft Store](https://apps.microsoft.com/detail/9n4lbfb9qgvk?hl=en-US&gl=US) and **PyBioEdit Connector** to the [Chrome Web Store](https://chromewebstore.google.com/detail/pybioedit-connector/epfagpjdibpkjinldpejommoalpljlkj) and [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pybioedit-connector/).
+* **Cross-Platform File Associations & `.fsa` Support:** Expanded Windows MSIX file associations (25 extensions, including `.fsa`, `.fas`, `.genbank`, `.embl`, `.emb`, `.fq`, `.fastq`, `.sth`), added `.fsa` to the FASTA format registry and Open/Import dialogs, added a Linux XDG desktop/MIME installer (`scripts/install_linux_desktop.sh`), and added macOS `Info.plist` `CFBundleDocumentTypes` injection (`scripts/patch_macos_plist.py`) plus `QFileOpenEvent` handling.
 
 ### Fixed
+* **Direct Launch of Sanger Traces (`.ab1`/`.abi`/`.scf`):** Updated `launch_qt_app()` so opening or double-clicking `.ab1`, `.abi`, or `.scf` files from the OS file manager opens them directly in the Sanger Trace Viewer via `load_chromatogram_file()` instead of passing them to `read_sequence_file()`.
 * **Browser Connector Protein Molecule Detection & NCBI BLAST:** Fixed protein sequences loaded from FASTA and alignment files being reported to the browser extension as `"dna"` (`_connector_record_molecule()`), and skipped redundant molecule-mismatch warnings on NCBI BLAST (`injectMolecule: "any"`).
 
 ## [1.2.0] - 2026-12-15
