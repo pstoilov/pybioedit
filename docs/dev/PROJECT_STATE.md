@@ -42,9 +42,9 @@
 
 | Plan | Feature | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| [`003-cre-frt-recombination.md`](plans/003-cre-frt-recombination.md) | Cre/FRT Site-Specific Recombination | `Draft` | Recommended **1st**: produces WT/Floxed/KO alleles for PCR & cloning. |
-| [`001-pcr-workflow.md`](plans/001-pcr-workflow.md) | Virtual PCR Workflow & Gel Simulation | `Draft` | Recommended **2nd**: Simple, Nested, Genotyping, Overlap, & Spliced-Exon PCR. |
-| [`002-cloning-projects.md`](plans/002-cloning-projects.md) | Cloning Project Planning & Verification | `Draft` | Recommended **3rd**: Restriction, Gibson, In-Fusion, Gateway, Golden Gate, Recombineering + intron-aware frame & trace checks. |
+| [`001-pcr-workflow.md`](plans/001-pcr-workflow.md) | Virtual PCR Workflow & Gel Simulation | `Approved` | **1st**: Simple, Nested, Genotyping (`Sample × Primer Set`), Overlap, & Spliced-Exon/cDNA PCR. Ready for M2 (`models/pcr.py`). |
+| [`003-cre-frt-recombination.md`](plans/003-cre-frt-recombination.md) | Cre/FRT Site-Specific Recombination | `Draft` | **2nd**: generates WT/Floxed/KO alleles to feed directly into Virtual PCR & cloning. |
+| [`002-cloning-projects.md`](plans/002-cloning-projects.md) | Cloning Project Planning & Verification | `Draft` | **3rd**: Restriction, Gibson, In-Fusion, Gateway, Golden Gate, Recombineering + intron-aware frame & trace checks. |
 
 *Deferred maintenance and bug triage are tracked on GitHub Issues using `.github/ISSUE_TEMPLATE/` (`status:parked`, `status:needs-design`, `status:ready`).*
 

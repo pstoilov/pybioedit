@@ -6,11 +6,15 @@
 
 ## Active & Planned Feature Specs
 
-| Plan | Title | Status | Linked Issue | Recommended Order |
+| Plan | Title | Status | Linked Issue | Planned Order |
 | :--- | :--- | :--- | :--- | :---: |
-| [`003-cre-frt-recombination.md`](003-cre-frt-recombination.md) | Cre/FRT Site-Specific Recombination | `Draft` | _TBD_ | **1st** (produces WT/Floxed/KO alleles) |
-| [`001-pcr-workflow.md`](001-pcr-workflow.md) | Virtual PCR Workflow & Gel Simulation | `Draft` | _TBD_ | **2nd** (shared amplicon/splicing/gel engine) |
+| [`001-pcr-workflow.md`](001-pcr-workflow.md) | Virtual PCR Workflow & Gel Simulation | `Approved` | _TBD_ | **1st** (shared amplicon/splicing/gel engine) |
+| [`003-cre-frt-recombination.md`](003-cre-frt-recombination.md) | Cre/FRT Site-Specific Recombination | `Draft` | _TBD_ | **2nd** (feeds WT/Floxed/KO alleles into PCR) |
 | [`002-cloning-projects.md`](002-cloning-projects.md) | Cloning Project Planning, Simulation & Verification | `Draft` | _TBD_ | **3rd** (builds on PCR, digest, & trace tools) |
+
+### Proposed / Pending Ideas (Not Yet Scoped)
+* **Cross-Session Primer Library:** Persistent primer repository reusable across PCR and Cloning sessions. Needs dedicated planning for how the library is populated (e.g., from Primer3, annotations, CSV/FASTA import), stored, and shared across labs/machines.
+* **Manual Cassette-Exon / Isoform Builder (Deferred):** Separate helper to synthesize annotated transcript isoforms (`join(...)`) or cDNA collections from flat standalone `exon` annotations—only initiate a GitHub issue if user feedback warrants it.
 
 ### Plan Status Definitions
 * **`Draft`** — Initial biological requirements and open questions captured.
