@@ -38,7 +38,19 @@
 
 ---
 
-## 4. Session Handoff Checklist
+## 4. Planned Feature Roadmap (`docs/dev/plans/`)
+
+| Plan | Feature | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| [`003-cre-frt-recombination.md`](plans/003-cre-frt-recombination.md) | Cre/FRT Site-Specific Recombination | `Draft` | Recommended **1st**: produces WT/Floxed/KO alleles for PCR & cloning. |
+| [`001-pcr-workflow.md`](plans/001-pcr-workflow.md) | Virtual PCR Workflow & Gel Simulation | `Draft` | Recommended **2nd**: Simple, Nested, Genotyping, Overlap, & Spliced-Exon PCR. |
+| [`002-cloning-projects.md`](plans/002-cloning-projects.md) | Cloning Project Planning & Verification | `Draft` | Recommended **3rd**: Restriction, Gibson, In-Fusion, Gateway, Golden Gate, Recombineering + intron-aware frame & trace checks. |
+
+*Deferred maintenance and bug triage are tracked on GitHub Issues using `.github/ISSUE_TEMPLATE/` (`status:parked`, `status:needs-design`, `status:ready`).*
+
+---
+
+## 5. Session Handoff Checklist
 
 At the end of each development session:
 1. Run `python scripts/generate_module_index.py` if any module, class, or public function was added/renamed.

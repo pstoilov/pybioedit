@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a defect, crash, or unexpected bioinformatics result in PyBioEdit or the Browser Connector.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps, sample file format (FASTA, GenBank, .ab1, etc.), or URL (if Browser Connector).
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Subsystem / Area
+      options:
+        - Alignment & Main Window
+        - Sequence Editor & Annotations
+        - Plasmid Map / Restriction Digest / Gel
+        - Sanger Trace Viewer & Variant Caller
+        - PCR / Primers (Primer3)
+        - Local CLI Tools (MUSCLE, MAFFT, BLAST+, ViennaRNA, pLannotate)
+        - Browser Connector Extension (Chrome / Edge / Firefox)
+        - Packaging / Store / Installer
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: PyBioEdit version, OS, and browser (if applicable).
+      placeholder: "PyBioEdit v1.2.0, Windows 11, Firefox 142"
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: Error output / screenshots / extra context
+      description: Paste any traceback, console message, or screenshots.
+    validations:
+      required: false

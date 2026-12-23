@@ -1,0 +1,48 @@
+name: Feature Proposal / Epic
+description: Propose a new feature or track a multi-milestone bioinformatics workflow.
+title: "[Feature]: "
+labels: ["enhancement", "status:needs-design"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal & Biological Motivation
+      description: What bench or analysis workflow does this enable?
+    validations:
+      required: true
+  - type: textarea
+    id: use_cases
+    attributes:
+      label: Concrete Use Cases
+      description: List the specific scenarios, inputs, and expected outputs.
+      placeholder: |
+        - Use case 1: ...
+        - Use case 2: ...
+    validations:
+      required: true
+  - type: textarea
+    id: open_decisions
+    attributes:
+      label: Open Design Decisions
+      description: Key UI, data-model, or abstraction questions that must be settled before coding.
+    validations:
+      required: false
+  - type: input
+    id: plan_doc
+    attributes:
+      label: Planning Document Path (optional)
+      description: Link to the Markdown spec in `docs/dev/plans/` once created.
+      placeholder: "docs/dev/plans/001-pcr-workflow.md"
+    validations:
+      required: false
+  - type: textarea
+    id: milestones
+    attributes:
+      label: Proposed Milestones / Checklist
+      description: Break into shippable vertical slices (pure-Python model first per ADR-001, then Qt UI).
+      placeholder: |
+        - [ ] Core pure-Python model & unit tests (`src/pybioedit/models/...`)
+        - [ ] Qt UI & integration tests
+        - [ ] Update `BEHAVIOR_SPEC.md`, `USER_MANUAL.md`, and `CHANGELOG.md`
+    validations:
+      required: false

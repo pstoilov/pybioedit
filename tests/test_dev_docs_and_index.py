@@ -24,6 +24,14 @@ class TestDevDocsAndIndex(unittest.TestCase):
             "docs/dev/RELEASE_AND_CI.md": "## 4. Release Checklist",
             "docs/dev/DOC_MAINTENANCE_GUIDE.md": "## 2. Session Initialization Protocol",
             "docs/dev/DOC_QUICK_REF.md": "## 1. Which File Do I Update?",
+            "docs/dev/plans/README.md": "# PyBioEdit — Feature Planning Index",
+            "docs/dev/plans/001-pcr-workflow.md": "# Plan 001: Virtual PCR Workflow & Gel Simulation",
+            "docs/dev/plans/002-cloning-projects.md": "# Plan 002: Cloning Project Planning, Simulation & Verification",
+            "docs/dev/plans/003-cre-frt-recombination.md": "# Plan 003: Cre/FRT Site-Specific Recombination",
+            ".github/ISSUE_TEMPLATE/config.yml": "blank_issues_enabled:",
+            ".github/ISSUE_TEMPLATE/bug_report.yml": "name: Bug Report",
+            ".github/ISSUE_TEMPLATE/feature_proposal.yml": "name: Feature Proposal / Epic",
+            ".github/ISSUE_TEMPLATE/parked_task.yml": "name: Parked / Deferred Task",
         }
         for rel, marker in required.items():
             path = REPO_ROOT / rel

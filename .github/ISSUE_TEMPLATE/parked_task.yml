@@ -1,0 +1,33 @@
+name: Parked / Deferred Task
+description: Record a bug, cleanup, or improvement intentionally set aside for later so it is not forgotten.
+title: "[Parked]: "
+labels: ["status:parked"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What is being set aside?
+      description: Concise description of the issue or improvement.
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Why deferred & what unblocks it?
+      description: Note why this was parked now (e.g., waiting on store approval, depends on another feature, low priority).
+    validations:
+      required: true
+  - type: input
+    id: modules
+    attributes:
+      label: Affected Files / Modules
+      placeholder: "src/pybioedit/ui_qt/main_window.py, browser-extension/translators/..."
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Re-entry Context
+      description: Paste any links, commit hashes, or quick notes so you can pick this back up months later in 2 minutes.
+    validations:
+      required: false

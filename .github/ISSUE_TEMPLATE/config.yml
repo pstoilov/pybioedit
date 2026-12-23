@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Feature Planning Docs (docs/dev/plans/)
+    url: https://github.com/pstoilov/pybioedit/tree/main/docs/dev/plans
+    about: Browse active design specifications and open decisions before proposing a new feature.
+  - name: User Manual
+    url: https://github.com/pstoilov/pybioedit/blob/main/docs/USER_MANUAL.md
+    about: Check installation, external tool setup, and workflow guides.

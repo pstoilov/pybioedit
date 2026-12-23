@@ -16,6 +16,17 @@
 | Add/remove a package, thread boundary, or external library | `docs/ARCHITECTURE.md` | **Curated** |
 | Change CI triggers, PyInstaller flags, or release steps | `docs/dev/RELEASE_AND_CI.md` | **Curated** |
 | Add a user-facing feature, tool, or installation step | `docs/USER_MANUAL.md`, `CHANGELOG.md` | **Curated** |
+| Explore a new feature or record open design decisions | `docs/dev/plans/NNN-*.md`, `docs/dev/plans/README.md`, GitHub Issue | **Pre-impl** |
+| Park a bug or task to revisit later | GitHub Issue (`status:parked`) | **Triage** |
+
+---
+
+## 0. Returning After Weeks Away? (60-Second Reset)
+
+You only need to remember **this file** (`docs/dev/DOC_QUICK_REF.md`). To pick back up cleanly:
+1. Open **`docs/dev/PROJECT_STATE.md`** + top entry of **`docs/dev/SESSION_LOG.md`** to see where the repo stands.
+2. Open **`docs/dev/plans/README.md`** (for feature design) or **GitHub Issues** (`status:in-progress` / `status:ready` / `status:parked`) to pick your next task.
+3. Run the 2-minute Session Initialization below.
 
 ---
 

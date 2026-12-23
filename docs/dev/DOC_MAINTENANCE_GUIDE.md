@@ -24,6 +24,8 @@ PyBioEdit splits documentation into three tiers to prevent drift:
 | `docs/dev/DECISIONS.md` | **Append-only (ADRs)** | Whenever a trade-off is settled | Numbered Architecture Decision Records (`ADR-001`, `ADR-002`, ...) explaining *why* choices were made (e.g., Qt-free core, local ViennaRNA binaries, `dist/` excluded from Git). Never delete old ADRs; mark superseded ones as `Superseded by ADR-NNN`. |
 | `docs/dev/SESSION_LOG.md` | **Append-only (History)** | End of every working session | Reverse-chronological log of sessions: goal, patches applied, bugs hit + root causes, verification test count, and open follow-ups. |
 | `docs/dev/RELEASE_AND_CI.md` | **Curated (Runbook)** | When CI or packaging changes | Exact local scripts, GitHub Actions trigger matrix, PyInstaller bundling rules, and release checklist. |
+| `docs/dev/plans/` | **Curated (Pre-Implementation)** | During feature design | Per-feature Markdown specs (`001-pcr-workflow.md`, etc.) plus `README.md` index capturing biological use cases, open design decisions, and milestones before coding starts. |
+| `.github/ISSUE_TEMPLATE/` | **GitHub Triage** | When workflow changes | Structured templates (`bug_report.yml`, `feature_proposal.yml`, `parked_task.yml`) for tracking bugs, feature epics, and deferred work on GitHub Issues. |
 | `docs/ARCHITECTURE.md` | **Curated (Overview)** | Major subsystem/library changes | High-level ASCII diagram, package map, external library call map, security boundaries, and threading ownership. |
 | `docs/DEVELOPER_GUIDE.md` | **Curated (Contributor)** | New plugin/translator patterns | Headless library usage, writing tool plugins and browser translators, running tests, and `docs/dev/` pointers. |
 | `docs/USER_MANUAL.md` & `docs/QUICKSTART.md` | **User-facing** | User-visible features | End-user installation, UI workflows, external tool setup (e.g., ViennaRNA), and connector troubleshooting. |
@@ -50,6 +52,7 @@ Read (or provide to your AI session) these files in order:
 3. **`docs/dev/DECISIONS.md`** (skim titles) — prevents re-litigating settled architectural constraints.
 4. **`docs/dev/BEHAVIOR_SPEC.md`** (relevant section) — confirms expected behavior and which regression tests guard the subsystem you are about to touch.
 5. **`docs/dev/MODULE_INDEX.md`** (only when locating unfamiliar symbols or modules).
+6. **`docs/dev/plans/README.md`** (and the specific `docs/dev/plans/NNN-*.md` file) whenever exploring, refining, or implementing a planned feature.
 
 ### Step 3: Optional Fresh Snapshot for AI Patch Generation
 When asking an AI assistant to generate a `.patch` against your live repo, bundle a clean snapshot from `HEAD`:
@@ -163,3 +166,35 @@ Before creating and pushing a `vX.Y.Z` tag (see also `docs/dev/RELEASE_AND_CI.md
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
    git push origin vX.Y.Z
    ```
+
+---
+
+## 7. GitHub Issues & Feature Planning Workflow
+
+To avoid holding a complex backlog or multi-part design in your head across long breaks, split responsibilities cleanly:
+* **GitHub Issues** = your live triage queue (bugs, parked items, and feature epics/milestones).
+* **`docs/dev/plans/`** = version-controlled design memory inside the repository (always travels with `git archive` snapshots into AI sessions).
+
+### 7.1 Recommended GitHub Labels
+Keep the label set minimal:
+* **Type:** `bug`, `enhancement`, `tech-debt`, `docs`, `packaging`
+* **Status:** `status:parked` (intentionally set aside), `status:needs-design` (open decisions remain), `status:ready` (spec approved, ready to code), `status:in-progress`
+* **Area:** `area:alignment`, `area:cloning`, `area:pcr`, `area:trace`, `area:connector`, `area:ui`
+
+### 7.2 Tracking Deferred / Parked Work
+When you notice an issue you cannot fix right now:
+1. Open a GitHub Issue using the **Parked / Deferred Task** template (`.github/ISSUE_TEMPLATE/parked_task.yml`) with label `status:parked`.
+2. Record *why* it was deferred, the affected modules, and a 2-line re-entry note.
+3. Optionally add a 1-line pointer in `docs/dev/PROJECT_STATE.md` if it affects an active release or milestone.
+
+### 7.3 Exploring & Designing New Features (Two-Level Workflow)
+1. **Propose:** Open a GitHub **Feature Proposal / Epic** issue (`status:needs-design`) and create a matching Markdown plan under `docs/dev/plans/NNN-short-name.md` (indexed in `docs/dev/plans/README.md`).
+2. **Refine:** Work through the numbered **Open Design Decisions** table in the plan doc—fill in the `Decision` column as each choice is settled.
+3. **Break into Milestones:** Split approved plans into small, shippable milestone sub-issues (`status:ready`), always building and unit-testing the pure-Python `models/` engine first (**ADR-001**) before adding Qt dialogs.
+4. **Close the Loop:** Reference issue numbers in commits (`Refs #N`, `Fixes #N`). Once shipped, mark the plan `Status: Implemented`, promote settled invariants into `docs/dev/BEHAVIOR_SPEC.md`, and record major trade-offs in `docs/dev/DECISIONS.md`.
+
+### 7.4 Returning After Weeks Away (Zero-Memorization Reset)
+You do **not** need to remember this guide. When returning to PyBioEdit after time on other tasks, open **`docs/dev/DOC_QUICK_REF.md`** and follow its 60-second reset:
+1. Skim `docs/dev/PROJECT_STATE.md` (1 page) and the top entry of `docs/dev/SESSION_LOG.md`.
+2. Check GitHub Issues filtered by `status:in-progress` or `status:ready` (or open `docs/dev/plans/README.md` if starting design work).
+3. Let the issue checklist and plan doc tell you the exact next step.
