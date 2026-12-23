@@ -15,6 +15,22 @@ Reverse-chronological engineering log capturing major changes, bug root causes, 
 ```
 
 ---
+## 2026-12-23 — Firefox AMO Fix, Connector Protein/BLAST Fix, PM Workflow & Plan 001 Approval
+* **Goal:** Clear Firefox AMO manifest warnings, fix false nucleic-acid warnings on NCBI Protein BLAST, establish GitHub Issues + `docs/dev/plans/` workflow, and finalize Plan 001 (Virtual PCR).
+* **Changes / Patches:**
+  * `pybioedit-firefox-min-version-142.patch`: Bumped `GECKO_MIN_VERSION` to `"142.0"` (keeping `gecko_android` omitted) in `scripts/build_extension.py` and updated `tests/test_connector_ncbi_gene_and_firefox.py`; synced `release/v1.2.0` and froze `v1.2.0`.
+  * `pybioedit-fix-connector-protein-molecule-and-blast.patch`: Added `_connector_record_molecule()` in `src/pybioedit/ui_qt/main_window.py` (honoring `is_toggled_protein`, `canvas.seq_type`, and `infer_sequence_type()`) and set `injectMolecule: "any"` in `browser-extension/translators/ncbi_blast.js`; updated `tests/test_connector_qt.py` and `docs/dev/MODULE_INDEX.md`.
+  * `pybioedit-changelog-unreleased.patch`: Froze `## [1.2.0]` and logged the connector/BLAST fix under `## [Unreleased]` in `CHANGELOG.md` (for `v1.2.1` on `main` only).
+  * `pybioedit-project-management-and-plans.patch`: Added `.github/ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_proposal.yml`, `parked_task.yml`, `config.yml`), `docs/dev/plans/` (`README.md`, `001-pcr-workflow.md`, `002-cloning-projects.md`, `003-cre-frt-recombination.md`), and updated `DOC_MAINTENANCE_GUIDE.md`, `DOC_QUICK_REF.md` (added Section 0: 60-Second Reset), `PROJECT_STATE.md`, and `tests/test_dev_docs_and_index.py`.
+  * `pybioedit-plan001-pcr-approved.patch`: Finalized Decisions D1–D4 for Plan 001 (Virtual PCR), marked it `Approved` (1st priority ahead of Plan 003 Cre/FRT), and recorded Cross-Session Primer Library + Manual Cassette-Exon Builder as deferred ideas in `docs/dev/plans/README.md`.
+* **Bugs & Root Causes:**
+  * `Firefox AMO data_collection_permissions warnings`: Omitting `gecko_android` caused `addons-linter` to validate `gecko.strict_min_version` (`109.0`) against both Desktop (140) and Android (142). Bumping to `142.0` without adding `gecko_android` clears both warnings cleanly.
+  * `NCBI Protein BLAST false DNA warning`: `build_connector_selection_payload()` checked only `rec.is_toggled_protein`, reporting FASTA-loaded proteins as `"dna"`. Fixed via `_connector_record_molecule()` and skipping redundant BLAST molecule warnings.
+  * `M2 PCR draft notes`: Confirmed `SequenceRecord.ungapped_sequence_str` and `SequenceRecord.is_circular` are properties (not methods), and `SequenceRecord.from_str(name, seq, ...)` takes `seq` positionally.
+* **Verification:** Extension, connector, and doc/index tests passing on all exported patches (`test_connector_ncbi_gene_and_firefox.py`, `test_connector_qt.py`, `test_patch_c_1213.py`, `test_dev_docs_and_index.py`).
+* **Open Follow-Ups:**
+  * Implement Plan 001 Milestone M2 in two modular patches: **Patch 2A** (`src/pybioedit/models/pcr.py`, `models/__init__.py`, `MODULE_INDEX.md`) and **Patch 2B** (`tests/test_pcr_engine.py` with short abstract placeholder sequences).
+  * Open GitHub tracking Epic issues for Plans `001`, `003`, and `002` and link their issue numbers in `docs/dev/plans/README.md`.
 
 ## 2026-12-15 — Release v1.2.0, Menu/Toolbar Icon Wiring & Trace Viewer Drag-and-Drop
 * **Goal:** Wire missing custom SVG menu/toolbar icons, fix `.ab1`/`.scf` drag-and-drop, add in-place trace replacement with unsaved-edit confirmation in `QtChromatogramWindow`, and cut Release `v1.2.0`.
