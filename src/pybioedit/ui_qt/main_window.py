@@ -346,6 +346,7 @@ class QtMainWindow(QMainWindow):
         tools_m.addSeparator()
         self._add_menu_action(tools_m, "Local BLAST+ Search (User-Installed)...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"), "tool.local_blast", icon_key="tool.blast")
         tools_m.addAction(self._actions["seq.primers"])
+        self._add_menu_action(tools_m, "Virtual PCR & Gel Simulation...", self.open_virtual_pcr, "tool.virtual_pcr", icon_key="seq.primers")
         tools_m.addSeparator()
         tools_m.addAction(self._actions["tool.contig"])
         tools_m.addSeparator()
@@ -684,6 +685,7 @@ class QtMainWindow(QMainWindow):
         menu.addAction(_ic("seq.reverse"), "Reverse", lambda: self.transform_selected("reverse"))
         menu.addSeparator()
         menu.addAction(_ic("seq.primers"), "Design PCR Primers (Primer3)...", self.open_primer3_dialog)
+        menu.addAction(_ic("seq.primers"), "Virtual PCR & Gel Simulation...", self.open_virtual_pcr)
         menu.addAction(_ic("tool.digest"), "Restriction Digest & Gel Simulation...", self.open_restriction_digest)
         menu.addAction(_ic("tool.viennarna"), "RNA Secondary Structure (ViennaRNA)...", self.open_viennarna_dialog)
         menu.addAction(_ic("file.export"), "Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
@@ -1531,6 +1533,45 @@ class QtMainWindow(QMainWindow):
 
         dlg = QtPreferencesDialog(self.preferences, on_apply=_apply, parent=self)
         dlg.exec()
+
+    def _collect_all_open_window_records(self) -> list[SequenceRecord]:
+        """Collect deduplicated SequenceRecords across all open QtMainWindow instances."""
+        merged: list[SequenceRecord] = []
+        seen: set[tuple[str, str]] = set()
+        windows: list[QtMainWindow] = [self]
+        app = QApplication.instance()
+        if app is not None:
+            for w in app.topLevelWidgets():
+                if isinstance(w, QtMainWindow) and w is not self:
+                    windows.append(w)
+        for win in windows:
+            for rec in win.controller.records:
+                sig = (rec.name, rec.ungapped_sequence_str)
+                if sig not in seen:
+                    seen.add(sig)
+                    merged.append(rec)
+        return merged
+
+    def open_virtual_pcr(self) -> None:
+        from .pcr_window import QtVirtualPcrWindow
+
+        sel_rows = self._target_rows()
+        init_idx = sel_rows[0] if sel_rows else 0
+        open_recs = self._collect_all_open_window_records()
+
+        def _open_amplicons(recs: list[SequenceRecord], title: str | None) -> None:
+            self.open_records_or_reuse(recs, current_file=title)
+
+        win = QtVirtualPcrWindow(
+            records=self.controller.records,
+            open_window_records=open_recs,
+            initial_record_idx=init_idx,
+            on_open_records=_open_amplicons,
+            preferences=self.preferences,
+            parent=self,
+        )
+        win.show()
+        self._child_windows.append(win)
 
     def open_restriction_digest(self) -> None:
         if not self.controller.records:

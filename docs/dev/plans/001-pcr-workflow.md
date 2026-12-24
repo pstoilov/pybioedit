@@ -118,6 +118,6 @@ class PcrAmplicon:
 ## 5. Implementation Milestones
 
 - [x] **M1 — Resolve Decisions D1–D4** and finalize data-model contracts in this plan.
-- [ ] **M2 — Core Pure-Python PCR Engine (`src/pybioedit/models/pcr.py`)** + comprehensive unit tests (`tests/test_pcr_engine.py`) covering Simple, Nested, Genotyping (`Sample × Primer Set` + deduplication + co-migration flagging), Overlap/SOE, Spliced Exon (Case A + cDNA collection), 5' tails, and circular wrap-around.
-- [ ] **M3 — Virtual PCR Window (`src/pybioedit/ui_qt/pcr_window.py`)** reusing `QtGelCanvas`, wired into `QtMainWindow` (`Tools -> Virtual PCR...`) and Sequence/Plasmid views, with open-window template & primer pickers, genotyping presets (including NTC), and "Open Amplicon in PyBioEdit".
+- [x] **M2 — Core Pure-Python PCR Engine (`src/pybioedit/models/pcr.py`)** + comprehensive unit tests (`tests/test_pcr_engine.py`) covering Simple, Nested, Genotyping (`Sample × Primer Set` + deduplication + co-migration flagging), Overlap/SOE, Spliced Exon (Case A + cDNA collection), 5' tails, and circular wrap-around.
+- [x] **M3 — Virtual PCR Window (`src/pybioedit/ui_qt/pcr_window.py`)** reusing `QtGelCanvas`, wired into `QtMainWindow` (`Tools -> Virtual PCR...`) and Sequence/Plasmid views, with open-window template & primer pickers, genotyping presets (including NTC), and "Open Amplicon in PyBioEdit".
 - [ ] **M4 — UX Review & Docs Promotion:** Evaluate single-window ergonomics (pivot to wizard if overloaded), update `BEHAVIOR_SPEC.md`, `USER_MANUAL.md`, `CHANGELOG.md`, `MODULE_INDEX.md`, and mark this plan `Implemented`.

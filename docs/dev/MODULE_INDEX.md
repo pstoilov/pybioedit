@@ -2,7 +2,7 @@
 
 > **Auto-generated** by `scripts/generate_module_index.py`. Do not hand-edit; re-run the script after adding or refactoring modules.
 
-**Snapshot totals:** `75` Python modules (`30,507` lines) in `src/pybioedit/`, `11` JavaScript modules (`1,257` lines) in `browser-extension/`.
+**Snapshot totals:** `76` Python modules (`32,321` lines) in `src/pybioedit/`, `11` JavaScript modules (`1,257` lines) in `browser-extension/`.
 
 ---
 
@@ -19,13 +19,13 @@
 | `src/pybioedit/constants.py` | 168 | Palettes, genetic code tables, feature types, and IUPAC translation maps. | — |
 | `src/pybioedit/variant_caller.py` | 309 | Semi-global trace-to-reference aligner and secondary-peak heterozygote/SNP caller. | **VariantCall** (hgvs_like()); `semi_global_align(ref_seq, query_seq, match, mismatch, gap)`; `call_variants_against_reference(chrom, ref_sequence, secondary_ratio_threshold, min_phred)`; `format_variants_tsv(variants, ref_name, sample_name)` |
 
-## `src/pybioedit/config/` (5 files, 841 lines)
+## `src/pybioedit/config/` (5 files, 843 lines)
 
 | Module | Lines | Summary | Public Classes & Functions |
 | :--- | ---: | :--- | :--- |
 | `src/pybioedit/config/__init__.py` | 43 | Configuration, themes, and keyboard shortcut management. | — |
 | `src/pybioedit/config/hidpi.py` | 56 | Toolkit-agnostic HiDPI scaling detection for Linux/Wayland, X11, and desktop displays. | `detect_display_dpi_scale()`; `resolve_effective_scale(ui_scale, auto_hidpi)` |
-| `src/pybioedit/config/keybindings.py` | 302 | Dynamic keyboard shortcut definitions, validation, and conflict detection. | `validate_tk_shortcut(seq)`; `format_shortcut_display(tk_seq)`; `detect_shortcut_conflicts(bindings)`; `tk_shortcut_to_portable(tk_seq)`; `portable_to_tk_shortcut(portable)` |
+| `src/pybioedit/config/keybindings.py` | 304 | Dynamic keyboard shortcut definitions, validation, and conflict detection. | `validate_tk_shortcut(seq)`; `format_shortcut_display(tk_seq)`; `detect_shortcut_conflicts(bindings)`; `tk_shortcut_to_portable(tk_seq)`; `portable_to_tk_shortcut(portable)` |
 | `src/pybioedit/config/preferences.py` | 222 | Persistent user preferences for appearance, color palettes, external tools, and shortcuts. | **UserPreferences** (resolved_ui_theme(), resolved_nuc_colors(), resolved_aa_colors(), get_tool_path(), clone(), to_dict(), +1 more); `get_preferences_path()`; `load_preferences(path)`; `save_preferences(prefs, path)` |
 | `src/pybioedit/config/themes.py` | 218 | Color schemes and UI appearance themes for PyBioEdit. | — |
 
@@ -90,7 +90,7 @@
 | `src/pybioedit/tools/remote/uniprot.py` | 193 | UniProtKB REST API client for annotated protein sequence imports. | **UniProtImportTool** (run()); `normalize_uniprot_accessions(raw_ids)`; `parse_uniprot_entry_json(entry)` |
 | `src/pybioedit/tools/vienna_rna.py` | 926 | Local ViennaRNA Package CLI wrapper (RNAfold, RNAalifold, RNAcofold, RNAplot). | **RnaFoldOptions** (from_params(), to_params(), build_cli_args()); **RnaBasePair**; **RnaStem**; **RnaFoldOutput**; **ViennaRnaTool** (resolve_binary(), run(), execute_in_workdir()); `find_viennarna_executable(binary_name, configured_path)`; `detect_viennarna_installation(configured_path)`; `get_viennarna_version(executable)`; `sanitize_rna_sequence(raw, keep_gaps)`; `parse_dot_bracket_pairs(sequence, structure)`; `extract_stems_from_pairs(pairs, min_length)`; `parse_rnafold_stdout(stdout, mode)`; `sanitize_rnaplot_svg(svg_text)`; *+3 more funcs* |
 
-## `src/pybioedit/ui_qt/` (21 files, 13,135 lines)
+## `src/pybioedit/ui_qt/` (22 files, 14,947 lines)
 
 | Module | Lines | Summary | Public Classes & Functions |
 | :--- | ---: | :--- | :--- |
@@ -105,12 +105,13 @@
 | `src/pybioedit/ui_qt/find_dialog.py` | 274 | Reusable non-modal PySide6 Find dialog for Alignment and Sequence Editor windows. | **QtFindDialog** (open_with_query(), find_next(), find_previous()) |
 | `src/pybioedit/ui_qt/gel_canvas.py` | 435 | Reusable PySide6 Gel Electrophoresis Canvas and Custom Size Standard Manager. | **QtGelCanvas** (set_data(), set_selected_band(), paintEvent(), mouseMoveEvent(), mousePressEvent()); **QtCustomLadderDialog** |
 | `src/pybioedit/ui_qt/icons.py` | 310 | Centralized theme-aware custom SVG + QtAwesome (MDI6) icon registry and QIcon loader. | `get_app_icon_path()`; `get_custom_svg_icon_path(action_key)`; `get_app_icon()`; `is_dark_ui_theme(theme_name)`; `resolve_icon_colors(theme_name)`; `apply_qt_theme_palette(app, theme_name)`; `get_qicon(action_key, color, color_disabled, theme_name)` |
-| `src/pybioedit/ui_qt/main_window.py` | 1951 | PySide6 QMainWindow shell for PyBioEdit with QtAwesome toolbar icons and full alignment parity. | **QtEntropyPlotDialog** (refresh_icons()); **QtMainWindow** (refresh_icons(), dragEnterEvent(), dragMoveEvent(), dropEvent(), closeEvent(), open_records_or_reuse(), +57 more); `build_connector_selection_payload(windows, active_window, doc_id)`; `launch_qt_app(files)` |
-| `src/pybioedit/ui_qt/plasmid_map_window.py` | 827 | PySide6 Plasmid / Feature Map Window with non-overlapping labels, feature/enzyme tables, and SVG export. | **QtMapFeatureSelectionDialog** (map_visible_indices(), table_visible_indices()); **QtPlasmidMapWindow** (refresh_icons(), open_feature_selector(), open_enzyme_selector(), adjust_zoom(), set_zoom(), export_svg()) |
+| `src/pybioedit/ui_qt/main_window.py` | 1992 | PySide6 QMainWindow shell for PyBioEdit with QtAwesome toolbar icons and full alignment parity. | **QtEntropyPlotDialog** (refresh_icons()); **QtMainWindow** (refresh_icons(), dragEnterEvent(), dragMoveEvent(), dropEvent(), closeEvent(), open_records_or_reuse(), +58 more); `build_connector_selection_payload(windows, active_window, doc_id)`; `launch_qt_app(files)` |
+| `src/pybioedit/ui_qt/pcr_window.py` | 1689 | PySide6 Unified Virtual PCR & Gel Simulation Window (Plan 001 Milestone M3). | **QtVirtualPcrWindow** (set_workflow_mode(), current_workflow_mode(), run_simulation(), open_selected_amplicons(), open_fused_intermediate(), copy_selected_fasta(), +5 more); `parse_primers_text(raw_text)` |
+| `src/pybioedit/ui_qt/plasmid_map_window.py` | 871 | PySide6 Plasmid / Feature Map Window with non-overlapping labels, feature/enzyme tables, and SVG export. | **QtMapFeatureSelectionDialog** (map_visible_indices(), table_visible_indices()); **QtPlasmidMapWindow** (refresh_icons(), open_feature_selector(), open_enzyme_selector(), adjust_zoom(), set_zoom(), export_svg(), +1 more) |
 | `src/pybioedit/ui_qt/preferences_dialog.py` | 350 | PySide6 tabbed Preferences dialog for Appearance, Color Schemes, External Tools, and Shortcuts. | **QtPreferencesDialog** |
 | `src/pybioedit/ui_qt/primer3_dialog.py` | 781 | PySide6 5-tab Primer3 Options Dialog matching the Tkinter Primer3Plus layout. | **QtPrimer3MainTab** (set_record(), reset_from_config(), apply_to_config()); **QtPrimer3Dialog** |
 | `src/pybioedit/ui_qt/rna_fold_dialog.py` | 905 | Interactive PySide6 dialog for ViennaRNA secondary structure prediction. | **QtViennaRnaDialog** (build_options(), reset_defaults(), run_folding(), replot_with_rnaplot()) |
-| `src/pybioedit/ui_qt/seq_editor_window.py` | 1441 | PySide6 SequenceEditorWindow backed by SequenceEditorController. | **QtAnnotationDialog**; **QtSequenceEditorWindow** (refresh_icons(), select_feature_sequence(), add_feature_at(), edit_annotation_at(), delete_annotation_at(), add_feature_dialog(), +4 more) |
+| `src/pybioedit/ui_qt/seq_editor_window.py` | 1479 | PySide6 SequenceEditorWindow backed by SequenceEditorController. | **QtAnnotationDialog**; **QtSequenceEditorWindow** (refresh_icons(), select_feature_sequence(), add_feature_at(), edit_annotation_at(), delete_annotation_at(), add_feature_dialog(), +4 more) |
 | `src/pybioedit/ui_qt/sequence_print_window.py` | 471 | PySide6 Print / Graphical Export Window matching Tkinter's SequencePrintExportWindow with live preview. | **QtFeatureVisibilityDialog**; **QtSequencePrintExportWindow** (refresh_icons(), adjust_zoom(), adjust_size(), open_feature_visibility_dialog(), build_page_setup(), build_graphic_options(), +2 more) |
 | `src/pybioedit/ui_qt/six_frame_window.py` | 249 | PySide6 Sorted Six-Frame Translation Options & ORF Results Window. | **QtSixFrameOptionsDialog**; **QtSortedSixFrameWindow** |
 | `src/pybioedit/ui_qt/tool_dialogs.py` | 1431 | PySide6 parameter forms, async QThread job runner, BLAST alignment viewer, and UCSC track search. | **QtToolParameterDialog**; **QtBlastAlignmentViewerDialog**; **QtToolJobRunnerDialog** (reset_ucsc_score_filters(), select_all_ucsc_features(), deselect_all_ucsc_features(), selected_ucsc_annotation_indices(), get_primer_name()) |

@@ -1048,6 +1048,10 @@ class QtSequenceEditorWindow(QMainWindow):
         map_act.triggered.connect(self._open_plasmid_map)
         tb.addAction(self._track_action("seq.map", map_act))
 
+        pcr_act = QAction(self._theme_icon("seq.primers"), "Virtual PCR...", self)
+        pcr_act.triggered.connect(self._open_virtual_pcr)
+        tb.addAction(self._track_action("seq.primers", pcr_act))
+
         exp_act = QAction(self._theme_icon("file.export"), "Export Graphic (SVG/PDF/PNG)...", self)
         exp_act.triggered.connect(self._open_print_export)
         tb.addAction(self._track_action("file.export", exp_act))
@@ -1403,6 +1407,40 @@ class QtSequenceEditorWindow(QMainWindow):
         win = QtPlasmidMapWindow(self.controller.record, parent=self)
         win.show()
         self._map_win = win
+
+    def _open_virtual_pcr(self) -> None:
+        from .pcr_window import QtVirtualPcrWindow
+
+        open_recs: list[SequenceRecord] = [self.controller.record]
+        seen = {(self.controller.record.name, self.controller.record.ungapped_sequence_str)}
+        on_open = None
+        p = self.parent()
+        while p is not None:
+            if hasattr(p, "open_records_or_reuse"):
+                on_open = lambda recs, title, _p=p: _p.open_records_or_reuse(recs, current_file=title)
+                break
+            p = p.parent()
+        app = QApplication.instance()
+        if app is not None:
+            for w in app.topLevelWidgets():
+                ctrl = getattr(w, "controller", None)
+                recs = getattr(ctrl, "records", None)
+                if isinstance(recs, list):
+                    for rec in recs:
+                        sig = (rec.name, rec.ungapped_sequence_str)
+                        if sig not in seen:
+                            seen.add(sig)
+                            open_recs.append(rec)
+        win = QtVirtualPcrWindow(
+            records=[self.controller.record],
+            open_window_records=open_recs,
+            initial_record_idx=0,
+            on_open_records=on_open,
+            preferences=self.preferences,
+            parent=self,
+        )
+        win.show()
+        self._pcr_win = win
 
     def _open_print_export(self) -> None:
         from .sequence_print_window import QtSequencePrintExportWindow
