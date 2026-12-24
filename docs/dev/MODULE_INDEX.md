@@ -2,7 +2,7 @@
 
 > **Auto-generated** by `scripts/generate_module_index.py`. Do not hand-edit; re-run the script after adding or refactoring modules.
 
-**Snapshot totals:** `74` Python modules (`29,696` lines) in `src/pybioedit/`, `11` JavaScript modules (`1,257` lines) in `browser-extension/`.
+**Snapshot totals:** `75` Python modules (`30,507` lines) in `src/pybioedit/`, `11` JavaScript modules (`1,257` lines) in `browser-extension/`.
 
 ---
 
@@ -29,16 +29,17 @@
 | `src/pybioedit/config/preferences.py` | 222 | Persistent user preferences for appearance, color palettes, external tools, and shortcuts. | **UserPreferences** (resolved_ui_theme(), resolved_nuc_colors(), resolved_aa_colors(), get_tool_path(), clone(), to_dict(), +1 more); `get_preferences_path()`; `load_preferences(path)`; `save_preferences(prefs, path)` |
 | `src/pybioedit/config/themes.py` | 218 | Color schemes and UI appearance themes for PyBioEdit. | — |
 
-## `src/pybioedit/models/` (9 files, 3,913 lines)
+## `src/pybioedit/models/` (10 files, 4,724 lines)
 
 | Module | Lines | Summary | Public Classes & Functions |
 | :--- | ---: | :--- | :--- |
-| `src/pybioedit/models/__init__.py` | 160 | Unified re-exports for PyBioEdit core data models. | — |
+| `src/pybioedit/models/__init__.py` | 202 | Unified re-exports for PyBioEdit core data models. | — |
 | `src/pybioedit/models/analysis.py` | 473 | Pure sequence and multiple-alignment analytical algorithms. | **OrfResult**; **AnnotatedTranslationTrack**; `compute_consensus(records)`; `compute_shannon_entropy(records)`; `find_six_frame_orfs(seq_str, initiation_mode, custom_start_codon, min_nt_length)`; `compute_annotated_translations(record, hidden_indices)`; `identity_gradient_bin(col_freq, threshold, num_bins)`; `compute_conservation_scores(records)`; `infer_sequence_type(records)` |
 | `src/pybioedit/models/chromatogram.py` | 69 | Sanger chromatogram trace data model. | **ChromatogramData** (num_samples(), max_amplitude(), trimmed_sequence(), auto_trim_quality(), reverse_complement()) |
 | `src/pybioedit/models/contig.py` | 76 | Data models for Overlap-Layout-Consensus (OLC) contig assembly. | **ContigAssemblyConfig**; **OverlapEdge** (score()); **AssembledContig** (num_reads(), length(), to_alignment_records()); **ContigAssemblyResult** |
 | `src/pybioedit/models/gel.py` | 382 | Reusable, toolkit-agnostic gel electrophoresis simulation models and ladder registry. | **GelBand**; **GelLane**; **GelLadder**; **GelSimulationConfig**; `format_size_label(size, unit)`; `gel_resolution_limits(concentration_pct, matrix_type)`; `band_resolution_status(size, concentration_pct, matrix_type)`; `band_diffusion_scale(size, matrix_type)`; `simulate_mobility(size, concentration_pct, matrix_type)`; `compute_lane_band_intensities(raw_weights)`; `compute_probe_overlap_span(fragment_seq, probe_seq, min_seed)`; `build_ladder_lane(ladder)`; *+4 more funcs* |
 | `src/pybioedit/models/map_layout.py` | 635 | Pure geometry layout solver & restriction enzyme filtering for linear and circular maps. | **MapFeatureArc**; **MapEnzymeTick**; **CircularMapLayout**; **LinearFeatureBox**; **LinearMapLayout**; `filter_restriction_sites(record, cutter_mode, overhang_filter, include_methylation_blocked, enzyme_names, use_biopython)`; `build_circular_map_layout(record, width, height, sites, visible_feature_indices)`; `build_linear_map_layout(record, width, height, sites, visible_feature_indices)` |
+| `src/pybioedit/models/pcr.py` | 769 | Pure-Python virtual PCR simulation engine and gel-lane adapter. | **Primer** (full_sequence()); **PrimerSet**; **GenotypingSample**; **PrimerBindingSite**; **PcrAmplicon** (to_sequence_record()); `clean_dna_sequence(raw)`; `reverse_complement(seq)`; `primer_from_record(record)`; `extract_primers_from_annotations(record)`; `find_primer_binding_sites(template, primer, *, min_3prime_match, max_mismatches, max_3prime_mismatches)`; `simulate_pcr_reaction(templates, primer_set, *, max_amplicon_bp, min_amplicon_bp, min_3prime_match, max_mismatches, max_3prime_mismatches, isoform_name)`; `simulate_nested_pcr(template, outer_set, inner_set, **opts)`; `build_standard_genotyping_samples(template_names, *, include_ntc)`; *+7 more funcs* |
 | `src/pybioedit/models/restriction.py` | 1178 | Pure-Python restriction enzyme catalog, scanner, category filter, and digest calculator. | **RestrictionEnzyme** (overhang(), effective_site_len(), is_degenerate(), is_type_iis(), is_palindromic(), cut_signature(), +1 more); **EnzymeScanResult** (all_sites()); **DigestFragment**; **DigestResult**; **DiagnosticDigestSuggestion** (digest_label(), sizes_a(), sizes_b()); `revcomp_iupac(seq)`; `iupac_to_regex(motif)`; `deduplicate_enzymes(enzymes)`; `get_enzyme_catalog(deduplicate_isoschizomers, use_biopython)`; `scan_restriction_enzymes(record, enzymes, deduplicate_isoschizomers, use_biopython)`; `enzyme_matches_category(enz, cut_count, category, max_cuts)`; `filter_enzymes_by_category(scan, category, max_cuts, cutting_only_for_site_categories)`; `search_enzymes(query, enzymes)`; *+5 more funcs* |
 | `src/pybioedit/models/search.py` | 260 | Pure-Python sequence search engine supporting Exact, IUPAC Ambiguity, and Regex modes. | **SearchMatch**; `reverse_complement_iupac(seq)`; `iupac_to_regex(pattern, is_protein)`; `search_records(records, query, mode, search_forward, search_revcomp, target_indices, seq_type, ignore_gaps, overlapping)` |
 | `src/pybioedit/models/sequence.py` | 680 | Core sequence, annotation, circular topology, and restriction site models. | **RestrictionSite**; **SequenceAnnotation** (is_primer(), resolved_segments(), clone(), ungapped_to_gapped_span()); **SequenceRecord** (from_str(), clone(), sequence_str(), ungapped_sequence_str(), ungapped_length(), is_circular(), +14 more) |
