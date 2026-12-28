@@ -18,6 +18,7 @@
 | Add a user-facing feature, tool, or installation step | `docs/USER_MANUAL.md`, `CHANGELOG.md` | **Curated** |
 | Explore a new feature or record open design decisions | `docs/dev/plans/NNN-*.md`, `docs/dev/plans/README.md`, GitHub Issue | **Pre-impl** |
 | Park a bug or task to revisit later | GitHub Issue (`status:parked`) | **Triage** |
+| Change agent invariants or repeatable runbooks | `AGENTS.md`, `.agents/skills/*/SKILL.md` | **Agent config** |
 
 ---
 
@@ -37,11 +38,13 @@ You only need to remember **this file** (`docs/dev/DOC_QUICK_REF.md`). To pick b
    git status -s
    git log -3 --oneline
    ```
-2. **Load context** (read or attach these 3 files when starting a new AI session):
-   * `docs/dev/PROJECT_STATE.md` — current baseline, health, known drift.
-   * `docs/dev/SESSION_LOG.md` (top 1–2 entries) — recent changes & open follow-ups.
-   * `docs/dev/BEHAVIOR_SPEC.md` (relevant subsystem section) — invariants & tests.
-3. **If sharing a snapshot with an AI session:**
+2. **Load context:**
+   * **Antigravity (default):** Root `AGENTS.md` is auto-loaded and instructs the agent to read these files directly—no manual attachments or zip snapshots needed.
+   * **Web chat / external AI (optional fallback):** Read or attach these 3 files when starting a new session:
+     * `docs/dev/PROJECT_STATE.md` — current baseline, health, known drift.
+     * `docs/dev/SESSION_LOG.md` (top 1–2 entries) — recent changes & open follow-ups.
+     * `docs/dev/BEHAVIOR_SPEC.md` (relevant subsystem section) — invariants & tests.
+3. **If sharing a snapshot with an external AI session (optional fallback):**
    ```powershell
    git archive --format=zip --output=pybioedit-snapshot.zip HEAD
    ```
@@ -49,6 +52,8 @@ You only need to remember **this file** (`docs/dev/DOC_QUICK_REF.md`). To pick b
 ---
 
 ## 3. Session Handoff (End of Session — 5 min)
+
+> **Antigravity shortcut:** Ask the agent to run the **`session-handoff`** skill (`.agents/skills/session-handoff/SKILL.md`), or run the steps manually below.
 
 Run in order before committing:
 
@@ -82,6 +87,8 @@ Then check the **3-file handoff ritual**:
 ---
 
 ## 5. Pre-Release Alignment (Before `git tag -a vX.Y.Z`)
+
+> **Antigravity shortcut:** Ask the agent to run the **`release-prep`** skill (`.agents/skills/release-prep/SKILL.md`), or follow the checklist below.
 
 - [ ] Align versions in **`pyproject.toml`**, **`src/pybioedit/__init__.py`**, and **`browser-extension/manifest.json`**.
 - [ ] Move `[Unreleased]` entries in `CHANGELOG.md` into `[X.Y.Z] - YYYY-MM-DD`.
