@@ -479,11 +479,14 @@ class QtPlasmidMapWindow(QMainWindow):
         self,
         record: SequenceRecord,
         preferences: UserPreferences | None = None,
+        owner_window=None,
         parent=None,
     ):
         super().__init__(parent)
         self.record = record
         self.preferences = preferences or load_preferences()
+        self._owner_window = owner_window if owner_window is not None else parent
+        self._child_windows: list[QMainWindow] = []
         self._icon_actions: list[tuple[str, QAction]] = []
 
         # Per-feature visibility (independent sets for map vs. table)
@@ -604,6 +607,15 @@ class QtPlasmidMapWindow(QMainWindow):
         pcr_act.triggered.connect(self.open_virtual_pcr)
         self._icon_actions.append(("seq.primers", pcr_act))
         tb.addAction(pcr_act)
+
+        recomb_act = QAction(
+            get_qicon("seq.revcomp", theme_name=self.preferences.ui_theme),
+            "Recombination...",
+            self,
+        )
+        recomb_act.triggered.connect(self.open_recombination_window)
+        self._icon_actions.append(("seq.revcomp", recomb_act))
+        tb.addAction(recomb_act)
 
         tb.addSeparator()
         self.enz_chk = QCheckBox("Show Enzymes", tb)
@@ -836,18 +848,28 @@ class QtPlasmidMapWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "SVG Export Error", str(exc))
 
+    def _find_owner_open_callback(self):
+        p = self._owner_window or self.parent()
+        visited: set[int] = set()
+        while p is not None and id(p) not in visited:
+            visited.add(id(p))
+            if hasattr(p, "open_records_or_reuse"):
+                return lambda recs, title, _p=p: _p.open_records_or_reuse(recs, current_file=title)
+            p = getattr(p, "_owner_window", None) or (p.parent() if callable(getattr(p, "parent", None)) else None)
+        return None
+
+    def _track_child_window(self, win) -> None:
+        self._child_windows.append(win)
+        win.destroyed.connect(
+            lambda _obj=None, _w=win: self._child_windows.remove(_w) if _w in self._child_windows else None
+        )
+
     def open_virtual_pcr(self) -> None:
         from .pcr_window import QtVirtualPcrWindow
 
         open_recs: list[SequenceRecord] = [self.record]
         seen = {(self.record.name, self.record.ungapped_sequence_str)}
-        on_open = None
-        p = self.parent()
-        while p is not None:
-            if hasattr(p, "open_records_or_reuse"):
-                on_open = lambda recs, title, _p=p: _p.open_records_or_reuse(recs, current_file=title)
-                break
-            p = p.parent()
+        on_open = self._find_owner_open_callback()
         app = QApplication.instance()
         if app is not None:
             for w in app.topLevelWidgets():
@@ -865,7 +887,32 @@ class QtPlasmidMapWindow(QMainWindow):
             initial_record_idx=0,
             on_open_records=on_open,
             preferences=self.preferences,
-            parent=self,
+            parent=None,
         )
         win.show()
         self._pcr_win = win
+        self._track_child_window(win)
+
+    def open_recombination_window(self) -> None:
+        from .recombination_dialog import QtRecombinationWindow
+
+        on_open = self._find_owner_open_callback()
+
+        def _apply_site_anns(_rec_idx: int, anns: list) -> None:
+            self.record.annotations = [a.clone() for a in anns]
+            self.map_visible_features = set(range(len(self.record.annotations)))
+            self.table_visible_features = set(range(len(self.record.annotations)))
+            self._apply_selections()
+            self.statusBar().showMessage(f"Updated recombination site annotations ({len(anns)} total features).")
+
+        win = QtRecombinationWindow(
+            records=[self.record],
+            initial_record_idx=0,
+            on_open_records=on_open,
+            on_apply_site_annotations=_apply_site_anns,
+            preferences=self.preferences,
+            parent=None,
+        )
+        win.show()
+        self._recomb_win = win
+        self._track_child_window(win)

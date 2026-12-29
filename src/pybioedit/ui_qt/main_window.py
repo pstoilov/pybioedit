@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..config.keybindings import DEFAULT_KEYBINDINGS, tk_shortcut_to_portable
-from ..config.preferences import UserPreferences, load_preferences
+from ..config.preferences import UserPreferences, load_preferences, save_preferences
 from ..config.themes import AA_COLOR_SCHEMES, NUC_COLOR_SCHEMES
 from ..connector_qt import ConnectorBridge
 from ..controllers import AlignmentController
@@ -43,6 +43,7 @@ from ..models import SequenceRecord
 from ..models.analysis import compute_shannon_entropy, infer_sequence_type
 from ..tools.aligners import find_aligner_executable, run_cli_aligner
 from .alignment_canvas import QtAlignmentCanvas
+from .entropy_dialog import QtEntropyPlotDialog, _EntropyPlotWidget
 from .icons import apply_qt_theme_palette, get_app_icon, get_qicon
 
 
@@ -91,72 +92,6 @@ class _AlignerWorker(QThread):
             self.failed.emit(str(exc))
 
 
-class _EntropyPlotWidget(QWidget):
-    def __init__(
-        self,
-        entropies: list[float],
-        preferences: UserPreferences | None = None,
-        parent=None,
-    ):
-        super().__init__(parent)
-        self.entropies = entropies
-        self.preferences = preferences or load_preferences()
-        self.setMinimumSize(640, 260)
-
-    def paintEvent(self, _event) -> None:
-        painter = QPainter(self)
-        try:
-            w, h = self.width(), self.height()
-            ui_theme = self.preferences.resolved_ui_theme()
-            painter.fillRect(0, 0, w, h, QColor(ui_theme["canvas_bg"]))
-            if not self.entropies:
-                return
-            pad_l, pad_r, pad_t, pad_b = 44.0, 16.0, 16.0, 28.0
-            plot_w = max(10.0, w - pad_l - pad_r)
-            plot_h = max(10.0, h - pad_t - pad_b)
-            max_h = max(2.0, max(self.entropies))
-
-            painter.setPen(QPen(QColor(ui_theme["splitter_fg"]), 1))
-            painter.drawRect(QRectF(pad_l, pad_t, plot_w, plot_h))
-
-            n = len(self.entropies)
-            bar_w = max(1.0, plot_w / max(1, n))
-            bar_col = QColor(ui_theme["header_fg"])
-            for idx, val in enumerate(self.entropies):
-                bh = (val / max_h) * plot_h
-                x0 = pad_l + idx * bar_w
-                painter.fillRect(QRectF(x0, pad_t + plot_h - bh, max(1.0, bar_w - 0.5), bh), bar_col)
-        finally:
-            painter.end()
-
-
-class QtEntropyPlotDialog(QDialog):
-    """Simple HiDPI Positional Shannon Entropy (Hx) plot dialog."""
-
-    def __init__(
-        self,
-        records: list[SequenceRecord],
-        preferences: UserPreferences | None = None,
-        parent=None,
-    ):
-        super().__init__(parent)
-        self.preferences = preferences or load_preferences()
-        self.setWindowTitle("Positional Entropy (Hx) Plot")
-        self.resize(740, 340)
-        entropies = compute_shannon_entropy(records)
-        lay = QVBoxLayout(self)
-        avg_h = (sum(entropies) / len(entropies)) if entropies else 0.0
-        lay.addWidget(QLabel(f"Columns: {len(entropies)} | Mean Hx: {avg_h:.3f} bits | Max Hx: {max(entropies, default=0.0):.3f} bits", self))
-        self.plot_widget = _EntropyPlotWidget(entropies, preferences=self.preferences, parent=self)
-        lay.addWidget(self.plot_widget, stretch=1)
-
-    def refresh_icons(self, preferences: UserPreferences | None = None) -> None:
-        if preferences is not None:
-            self.preferences = preferences
-            self.plot_widget.preferences = preferences
-        self.plot_widget.update()
-
-
 class QtMainWindow(QMainWindow):
     """Primary PySide6 alignment editor window powered by AlignmentController."""
 
@@ -192,7 +127,16 @@ class QtMainWindow(QMainWindow):
         self.resize(1180, 700)
         self._update_title()
         self.setAcceptDrops(True)
+        if self.current_file and os.path.isfile(self.current_file):
+            self._record_recent_file(self.current_file)
         self.statusBar().showMessage("PyBioEdit (PySide6) ready")
+
+    def _track_child_window(self, win: QWidget) -> None:
+        """Keep a reference to an independent top-level tool window until it is destroyed."""
+        self._child_windows.append(win)
+        win.destroyed.connect(
+            lambda _obj=None, _w=win: self._child_windows.remove(_w) if _w in self._child_windows else None
+        )
 
     def _shortcut(self, action_id: str) -> QKeySequence:
         tk_seq = self.preferences.keybindings.get(action_id, DEFAULT_KEYBINDINGS.get(action_id, ""))
@@ -273,6 +217,8 @@ class QtMainWindow(QMainWindow):
         file_m = mb.addMenu("&File")
         file_m.addAction(self._actions["file.new"])
         file_m.addAction(self._actions["file.open"])
+        self.recent_files_menu = file_m.addMenu("Open &Recent")
+        self._rebuild_recent_files_menu()
         self._add_menu_action(file_m, "Import Sequences into Current Window...", self.import_sequences, "file.import_sequences")
         file_m.addSeparator()
         file_m.addAction(self._actions["tool.trace"])
@@ -320,6 +266,8 @@ class QtMainWindow(QMainWindow):
         self._add_menu_action(seq_m, "Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export, icon_key="file.export")
         self._add_menu_action(seq_m, "Toggle Linear / Circular Topology", self.toggle_selected_topology, "seq.toggle_topology")
         self._add_menu_action(seq_m, "Sorted Six Frame Translation...", self.open_six_frame_translation, "seq.six_frame")
+        self._add_menu_action(seq_m, "Extract Spliced Transcripts...", lambda: self.open_transcript_extractor("transcripts"), "seq.extract_transcripts", icon_key="seq.features")
+        self._add_menu_action(seq_m, "Extract Exons from Transcripts...", lambda: self.open_transcript_extractor("exons"), "seq.extract_exons", icon_key="seq.features")
         self._add_menu_action(seq_m, "Set Selected as Reference Row", self.set_selected_as_reference, "seq.set_reference_row")
         self._add_menu_action(seq_m, "Set Consensus as Reference Row", self.set_consensus_as_reference, "seq.set_consensus_reference")
         seq_m.addSeparator()
@@ -347,6 +295,7 @@ class QtMainWindow(QMainWindow):
         self._add_menu_action(tools_m, "Local BLAST+ Search (User-Installed)...", lambda: self.run_tool_dialog("blastn", "Local BLAST+ Search"), "tool.local_blast", icon_key="tool.blast")
         tools_m.addAction(self._actions["seq.primers"])
         self._add_menu_action(tools_m, "Virtual PCR & Gel Simulation...", self.open_virtual_pcr, "tool.virtual_pcr", icon_key="seq.primers")
+        self._add_menu_action(tools_m, "Site-Specific Recombination (Cre / Flp / Dre / VCre)...", self.open_recombination_window, "tool.recombination", icon_key="seq.revcomp")
         tools_m.addSeparator()
         tools_m.addAction(self._actions["tool.contig"])
         tools_m.addSeparator()
@@ -600,6 +549,8 @@ class QtMainWindow(QMainWindow):
                     recs = read_sequence_file(path)
                     if recs:
                         appended_records.extend(recs)
+                        if hasattr(self, "_record_recent_file"):
+                            self._record_recent_file(path)
                 except Exception as exc:
                     errors.append(f"{os.path.basename(path)}: {exc}")
 
@@ -680,12 +631,15 @@ class QtMainWindow(QMainWindow):
         act_cons.setChecked(self.controller.reference_row is None)
         menu.addAction(_ic("seq.toggle_trans"), "Toggle Translation", self.toggle_selected_translation)
         menu.addAction("Sorted Six Frame Translation...", self.open_six_frame_translation)
+        menu.addAction(_ic("seq.features"), "Extract Spliced Transcripts...", lambda: self.open_transcript_extractor("transcripts"))
+        menu.addAction(_ic("seq.features"), "Extract Exons from Transcripts...", lambda: self.open_transcript_extractor("exons"))
         menu.addAction(_ic("seq.revcomp"), "Reverse Complement", lambda: self.transform_selected("revcomp"))
         menu.addAction("Complement", lambda: self.transform_selected("complement"))
         menu.addAction(_ic("seq.reverse"), "Reverse", lambda: self.transform_selected("reverse"))
         menu.addSeparator()
         menu.addAction(_ic("seq.primers"), "Design PCR Primers (Primer3)...", self.open_primer3_dialog)
         menu.addAction(_ic("seq.primers"), "Virtual PCR & Gel Simulation...", self.open_virtual_pcr)
+        menu.addAction(_ic("seq.revcomp"), "Site-Specific Recombination (Cre / Flp / Dre / VCre)...", self.open_recombination_window)
         menu.addAction(_ic("tool.digest"), "Restriction Digest & Gel Simulation...", self.open_restriction_digest)
         menu.addAction(_ic("tool.viennarna"), "RNA Secondary Structure (ViennaRNA)...", self.open_viennarna_dialog)
         menu.addAction(_ic("file.export"), "Export Sequence Graphic (SVG/PDF/PNG)...", self.open_sequence_print_export)
@@ -739,6 +693,92 @@ class QtMainWindow(QMainWindow):
         win.show()
         self._child_windows.append(win)
 
+    def _rebuild_recent_files_menu(self) -> None:
+        menu = getattr(self, "recent_files_menu", None)
+        if menu is None:
+            return
+        menu.clear()
+        recents = list(self.preferences.recent_files)
+        if not recents:
+            empty_act = menu.addAction("(No Recent Files)")
+            empty_act.setEnabled(False)
+            return
+        for idx, path in enumerate(recents, start=1):
+            base = os.path.basename(path) or path
+            parent_dir = os.path.dirname(path)
+            label = f"&{idx}. {base}" if idx <= 9 else f"{idx}. {base}"
+            if parent_dir:
+                short_dir = parent_dir if len(parent_dir) <= 44 else f"...{parent_dir[-41:]}"
+                label = f"{label}  ({short_dir})"
+            act = menu.addAction(label)
+            act.setToolTip(path)
+            act.setStatusTip(path)
+            act.triggered.connect(lambda _checked=False, _p=path: self.open_recent_file(_p))
+        menu.addSeparator()
+        clear_act = menu.addAction("Clear Recent Files")
+        clear_act.triggered.connect(self._clear_recent_files)
+
+    def _sync_recent_menus_all_windows(self) -> None:
+        recents = list(self.preferences.recent_files)
+        app = QApplication.instance()
+        if app is None:
+            self._rebuild_recent_files_menu()
+            return
+        for w in app.topLevelWidgets():
+            if isinstance(w, QtMainWindow):
+                w.preferences.recent_files = list(recents)
+                w._rebuild_recent_files_menu()
+
+    def _record_recent_file(self, path: str | None) -> None:
+        if not path or not os.path.isfile(path):
+            return
+        if self.preferences.add_recent_file(path):
+            try:
+                save_preferences(self.preferences)
+            except Exception:
+                pass
+            self._sync_recent_menus_all_windows()
+
+    def _clear_recent_files(self) -> None:
+        self.preferences.clear_recent_files()
+        try:
+            save_preferences(self.preferences)
+        except Exception:
+            pass
+        self._sync_recent_menus_all_windows()
+
+    def open_recent_file(self, path: str) -> bool:
+        norm = os.path.abspath(os.path.expanduser(str(path or "").strip()))
+        if not norm or not os.path.isfile(norm):
+            QMessageBox.warning(
+                self,
+                "Recent File Not Found",
+                f"The file no longer exists:\n{norm}\n\nIt will be removed from Recent Files.",
+            )
+            self.preferences.recent_files = [
+                p for p in self.preferences.recent_files if os.path.abspath(os.path.expanduser(p)) != norm
+            ]
+            try:
+                save_preferences(self.preferences)
+            except Exception:
+                pass
+            self._sync_recent_menus_all_windows()
+            return False
+        try:
+            recs = read_sequence_file(norm)
+        except Exception as exc:
+            QMessageBox.critical(self, "Open Error", str(exc))
+            return False
+        self._record_recent_file(norm)
+        reused = self._is_empty_window()
+        msg = (
+            f"Opened {len(recs)} sequence(s) from {os.path.basename(norm)}"
+            if reused
+            else f"Opened {len(recs)} sequence(s) from {os.path.basename(norm)} in new window"
+        )
+        self.open_records_or_reuse(recs, current_file=norm, status_message=msg)
+        return True
+
     def open_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -753,6 +793,7 @@ class QtMainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Open Error", str(exc))
             return
+        self._record_recent_file(path)
         reused = self._is_empty_window()
         msg = (
             f"Opened {len(recs)} sequence(s) from {os.path.basename(path)}"
@@ -874,6 +915,7 @@ class QtMainWindow(QMainWindow):
             write_sequence_file(self.current_file, self.controller.records)
             self.controller.mark_clean()
             self._update_title()
+            self._record_recent_file(self.current_file)
             self.statusBar().showMessage(f"Saved to {os.path.basename(self.current_file)}")
             return True
         except Exception as exc:
@@ -912,6 +954,7 @@ class QtMainWindow(QMainWindow):
             write_sequence_file(self.current_file, self.controller.records)
             self.controller.mark_clean()
             self._update_title()
+            self._record_recent_file(self.current_file)
             self.statusBar().showMessage(f"Saved to {os.path.basename(self.current_file)}")
             return True
         except Exception as exc:
@@ -1279,10 +1322,12 @@ class QtMainWindow(QMainWindow):
             self.controller.records[idx],
             preferences=self.preferences,
             on_apply=_apply,
-            parent=self,
+            seq_type=self.canvas.seq_type,
+            owner_window=self,
+            parent=None,
         )
         win.show()
-        self._child_windows.append(win)
+        self._track_child_window(win)
 
     def open_plasmid_map(self) -> None:
         if not self.controller.records:
@@ -1290,9 +1335,14 @@ class QtMainWindow(QMainWindow):
         idx = max(0, min(self.controller.cursor_row, len(self.controller.records) - 1))
         from .plasmid_map_window import QtPlasmidMapWindow
 
-        win = QtPlasmidMapWindow(self.controller.records[idx], preferences=self.preferences, parent=self)
+        win = QtPlasmidMapWindow(
+            self.controller.records[idx],
+            preferences=self.preferences,
+            owner_window=self,
+            parent=None,
+        )
         win.show()
-        self._child_windows.append(win)
+        self._track_child_window(win)
 
     def open_trace_file(self, path: str | None = None) -> None:
         if not path:
@@ -1324,10 +1374,10 @@ class QtMainWindow(QMainWindow):
             on_send_to_alignment=_append,
             reference_records=self.controller.records,
             preferences=self.preferences,
-            parent=self,
+            parent=None,
         )
         win.show()
-        self._child_windows.append(win)
+        self._track_child_window(win)
 
     def open_six_frame_translation(self) -> None:
         if not self.controller.records:
@@ -1356,10 +1406,47 @@ class QtMainWindow(QMainWindow):
             min_nt_length=min_nt,
             on_open_new_records=_open_new,
             on_annotate_record=_annotate,
-            parent=self,
+            parent=None,
         )
         win.show()
-        self._child_windows.append(win)
+        self._track_child_window(win)
+
+    def open_transcript_extractor(self, mode: str = "transcripts") -> None:
+        if not self.controller.records:
+            QMessageBox.information(
+                self,
+                "Extract Exons" if mode == "exons" else "Extract Spliced Transcripts",
+                "Open or create a sequence first.",
+            )
+            return
+        idx = max(0, min(self.controller.cursor_row, len(self.controller.records) - 1))
+        rec = self.controller.records[idx]
+        from .transcript_extract_dialog import prompt_and_extract_transcripts_or_exons
+
+        res = prompt_and_extract_transcripts_or_exons(
+            rec,
+            mode="exons" if mode == "exons" else "transcripts",
+            allow_append_current=True,
+            parent=self,
+        )
+        if res is None:
+            return
+        extracted, target = res
+        kind = "exon" if mode == "exons" else "spliced transcript"
+        if target == "append":
+            self.controller.push_undo()
+            self.controller.records.extend(r.clone() for r in extracted)
+            self._refresh_canvas()
+            self.statusBar().showMessage(
+                f"Appended {len(extracted)} {kind}(s) extracted from {rec.name}"
+            )
+        else:
+            title = f"{rec.name}_{'exons' if mode == 'exons' else 'transcripts'}"
+            self.open_records_or_reuse(
+                extracted,
+                current_file=title,
+                status_message=f"Extracted {len(extracted)} {kind}(s) from {rec.name}",
+            )
 
     def open_viennarna_dialog(self) -> None:
         if not self.controller.records:
@@ -1382,17 +1469,17 @@ class QtMainWindow(QMainWindow):
             preferences=self.preferences,
             on_annotate_record=_annotate,
             on_open_preferences=self.open_preferences,
-            parent=self,
+            parent=None,
         )
         dlg.show()
-        self._child_windows.append(dlg)
+        self._track_child_window(dlg)
 
     def open_entropy_plot(self) -> None:
         if not self.controller.records:
             return
-        dlg = QtEntropyPlotDialog(self.controller.records, preferences=self.preferences, parent=self)
+        dlg = QtEntropyPlotDialog(self.controller.records, preferences=self.preferences, parent=None)
         dlg.show()
-        self._child_windows.append(dlg)
+        self._track_child_window(dlg)
 
     def open_muscle_dialog(self) -> None:
         if len(self.controller.records) < 2:
@@ -1452,10 +1539,10 @@ class QtMainWindow(QMainWindow):
             reference_row=self.controller.reference_row,
             preferences=self.preferences,
             selected_indices=self._target_rows(),
-            parent=self,
+            parent=None,
         )
         dlg.show()
-        self._child_windows.append(dlg)
+        self._track_child_window(dlg)
 
     def open_sequence_print_export(self) -> None:
         if not self.controller.records:
@@ -1463,9 +1550,9 @@ class QtMainWindow(QMainWindow):
         idx = max(0, min(self.controller.cursor_row, len(self.controller.records) - 1))
         from .sequence_print_window import QtSequencePrintExportWindow
 
-        dlg = QtSequencePrintExportWindow(self.controller.records[idx], preferences=self.preferences, parent=self)
+        dlg = QtSequencePrintExportWindow(self.controller.records[idx], preferences=self.preferences, parent=None)
         dlg.show()
-        self._child_windows.append(dlg)
+        self._track_child_window(dlg)
 
     def open_primer3_dialog(self) -> None:
         if not self.controller.records:
@@ -1503,20 +1590,20 @@ class QtMainWindow(QMainWindow):
                 on_apply_annotations=_apply_anns,
                 on_open_new_records=_open_new,
                 on_append_records=_append,
-                parent=self,
+                parent=None,
             )
             runner.show()
-            self._child_windows.append(runner)
+            self._track_child_window(runner)
 
         dlg = QtPrimer3Dialog(
             records=self.controller.records,
             default_record_index=self.controller.cursor_row,
             preferences=self.preferences,
             on_design=_run_primer3_job,
-            parent=self,
+            parent=None,
         )
         dlg.show()
-        self._child_windows.append(dlg)
+        self._track_child_window(dlg)
 
     def open_preferences(self) -> None:
         from .preferences_dialog import QtPreferencesDialog
@@ -1568,10 +1655,72 @@ class QtMainWindow(QMainWindow):
             initial_record_idx=init_idx,
             on_open_records=_open_amplicons,
             preferences=self.preferences,
-            parent=self,
+            parent=None,
         )
         win.show()
-        self._child_windows.append(win)
+        self._track_child_window(win)
+
+    def open_recombination_window(self) -> None:
+        if not self.controller.records:
+            QMessageBox.information(
+                self,
+                "Site-Specific Recombination",
+                "Open or create a nucleotide sequence first.",
+            )
+            return
+        from .pcr_window import QtVirtualPcrWindow
+        from .recombination_dialog import QtRecombinationWindow
+
+        sel_rows = self._target_rows()
+        init_idx = sel_rows[0] if sel_rows else 0
+
+        def _open_products(recs: list[SequenceRecord], title: str | None) -> None:
+            self.open_records_or_reuse(recs, current_file=title)
+
+        def _append_products(recs: list[SequenceRecord]) -> None:
+            self.controller.push_undo()
+            self.controller.records.extend(r.clone() for r in recs)
+            self._refresh_canvas()
+
+        def _apply_site_anns(rec_idx: int, anns: list) -> None:
+            if 0 <= rec_idx < len(self.controller.records):
+                self.controller.push_undo()
+                self.controller.records[rec_idx].annotations = [a.clone() for a in anns]
+                self.canvas.viewport().update()
+
+        def _send_to_pcr(alleles: list[SequenceRecord]) -> None:
+            open_recs = list(alleles)
+            seen = {(r.name, r.ungapped_sequence_str) for r in open_recs}
+            for r in self._collect_all_open_window_records():
+                sig = (r.name, r.ungapped_sequence_str)
+                if sig not in seen:
+                    seen.add(sig)
+                    open_recs.append(r)
+            pcr_win = QtVirtualPcrWindow(
+                records=alleles,
+                open_window_records=open_recs,
+                initial_record_idx=0,
+                on_open_records=_open_products,
+                preferences=self.preferences,
+                parent=None,
+            )
+            if len(alleles) >= 2:
+                pcr_win.set_workflow_mode("genotyping")
+            pcr_win.show()
+            self._track_child_window(pcr_win)
+
+        win = QtRecombinationWindow(
+            records=self.controller.records,
+            initial_record_idx=init_idx,
+            on_open_records=_open_products,
+            on_append_records=_append_products,
+            on_apply_site_annotations=_apply_site_anns,
+            on_send_to_pcr=_send_to_pcr,
+            preferences=self.preferences,
+            parent=None,
+        )
+        win.show()
+        self._track_child_window(win)
 
     def open_restriction_digest(self) -> None:
         if not self.controller.records:
@@ -1583,10 +1732,10 @@ class QtMainWindow(QMainWindow):
             self.controller.records,
             initial_selected_indices=sel_rows,
             preferences=self.preferences,
-            parent=self,
+            parent=None,
         )
         win.show()
-        self._child_windows.append(win)
+        self._track_child_window(win)
 
     def open_digest_comparison(self) -> None:
         if len(self.controller.records) < 2:
@@ -1606,10 +1755,10 @@ class QtMainWindow(QMainWindow):
             initial_idx_a=idx_a,
             initial_idx_b=idx_b,
             preferences=self.preferences,
-            parent=self,
+            parent=None,
         )
         win.show()
-        self._child_windows.append(win)
+        self._track_child_window(win)
 
     def open_contig_assembler(self) -> None:
         from .contig_dialog import QtContigAssemblyDialog
@@ -1620,10 +1769,10 @@ class QtMainWindow(QMainWindow):
         dlg = QtContigAssemblyDialog(
             initial_reads=self.controller.records,
             on_open_contig=_open_new,
-            parent=self,
+            parent=None,
         )
         dlg.show()
-        self._child_windows.append(dlg)
+        self._track_child_window(dlg)
 
     def run_tool_dialog(self, tool_id: str, title: str) -> None:
         from ..tools import create_default_tool_registry
@@ -1667,10 +1816,10 @@ class QtMainWindow(QMainWindow):
             on_apply_annotations=_apply_anns,
             on_open_new_records=_open_new,
             on_append_records=_append,
-            parent=self,
+            parent=None,
         )
         runner.show()
-        self._child_windows.append(runner)
+        self._track_child_window(runner)
 
     def get_selection_for_connector(self, doc_id: str | None = None) -> dict:
         """Return active sequence/block selection and open documents for the browser connector."""
@@ -1706,12 +1855,12 @@ class QtMainWindow(QMainWindow):
             on_apply_annotations=_apply_anns,
             on_open_new_records=_open_new,
             on_append_records=_append,
-            parent=self,
+            parent=None,
         )
         if title_override:
             runner.setWindowTitle(f"PyBioEdit — {title_override}")
         runner.show()
-        self._child_windows.append(runner)
+        self._track_child_window(runner)
         return runner
 
     def handle_browser_import(self, data: dict, job_id: str) -> None:

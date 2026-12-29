@@ -80,8 +80,9 @@ class TestFixesAnnotationsExamplesV106(unittest.TestCase):
         self.assertIn("def _position_hbars", ac_src)
         self.assertIn("cx = int(x0) + (2 if c_idx == scroll_x else 0)", ac_src)
 
+        ann_src = (root / "src" / "pybioedit" / "ui_qt" / "annotation_dialog.py").read_text(encoding="utf-8")
+        self.assertIn('self.strand_cb.addItems(["+", "-", "*"])', ann_src)
         se_src = (root / "src" / "pybioedit" / "ui_qt" / "seq_editor_window.py").read_text(encoding="utf-8")
-        self.assertIn('self.strand_cb.addItems(["+", "-", "*"])', se_src)
         self.assertIn("def insert_text_with_feature_prompt", se_src)
 
         mw_src = (root / "src" / "pybioedit" / "ui_qt" / "main_window.py").read_text(encoding="utf-8")

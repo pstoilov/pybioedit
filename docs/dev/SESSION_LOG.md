@@ -15,6 +15,24 @@ Reverse-chronological engineering log capturing major changes, bug root causes, 
 ```
 
 ---
+## 2026-12-29 — Plan 003 Completion, Transcript/Exon Extraction, UX Fixes, UI Refactor & v1.3.0 Release Prep
+* **Goal:** Implement Plan 003 (Cre / Flp / Dre / VCre Site-Specific Recombination), resolve 4 UX issues (Sequence Editor Find, PCR nested product gel suppression, Recent Files menu, independent top-level tool windows), add standalone Transcript & Exon extraction, modularize large UI files, and prepare Release `v1.3.0`.
+* **Changes / Patches:**
+  * Implemented Plan 003 (`models/recombination.py`, `ui_qt/recombination_dialog.py`, `tests/test_recombination_engine.py`, `tests/test_recombination_ui.py`): 4 recombinase families (Cre/Flp/Dre/VCre), C-speed spacer-anchored motif scanning, Site Annotation Audit & one-click repair, 4 reaction modes, biology-aware annotation propagation, `lox72` reversal caveat, and Virtual PCR Genotyping handoff; marked Plan 003 `Implemented`.
+  * Added standalone **Extract Spliced Transcripts** and **Extract Exons from Transcripts** (`models/splicing.py`: `SplicedTranscriptSpec`, `list_spliced_transcripts()`, `extract_transcript_exons()`, `ui_qt/transcript_extract_dialog.py`, `tests/test_splicing_extract.py`), orienting all transcripts and exons 5'→3' in sense orientation with exon boundary annotations and `transcript_id`/`exon_number` metadata.
+  * Added PCR nested product suppression (`flag_nested_amplicons()` in `models/pcr.py`, `GelLane.meta` in `models/gel.py`) so only the shortest dominant product renders on the gel while larger outcompeted products remain listed and flagged (`[Nested]`) in the amplicons table.
+  * Added persistent **File -> Open Recent** (`UserPreferences.recent_files`, synced across open windows) and converted all full tool/viewer windows to independent top-level windows (`parent=None` + `_track_child_window` + `owner_window`), plus fixed `QtSequenceEditorWindow._find_motif()` missing `self.seq_type` (`tests/test_ui_ux_fixes.py`).
+  * Extracted `ui_qt/pcr_widgets.py`, `ui_qt/entropy_dialog.py`, and `ui_qt/annotation_dialog.py` from `pcr_window.py`, `main_window.py`, and `seq_editor_window.py` (with backward-compatible re-exports).
+  * Updated `docs/USER_MANUAL.md`, `docs/dev/BEHAVIOR_SPEC.md`, `docs/dev/PROJECT_STATE.md`, `docs/dev/plans/003-cre-frt-recombination.md`, `docs/dev/plans/README.md`, `CHANGELOG.md` (`1.3.0`), aligned version `1.3.0` across `pyproject.toml`, `src/pybioedit/__init__.py`, and `browser-extension/manifest.json`, refreshed `docs/dev/MODULE_INDEX.md`, and built Chrome `.zip` & Firefox `.xpi` packages in `dist/`.
+* **Bugs & Root Causes:**
+  * **Sequence Editor Find dialog not opening:** `QtSequenceEditorWindow._find_motif()` passed `self.seq_type` to `QtFindDialog`, but `QtSequenceEditorWindow.__init__` never initialized `self.seq_type`, raising `AttributeError` inside `QtFindDialog._sync_dna_controls()`.
+  * **Real-world recombination audit/strand mismatches & slow scan:** `lox2272`/`lox511`/`lox5171` initially had reverse-complement spacers relative to canonical `loxP` `GCATACAT`; genotyping primers containing `"LoxP"` triggered false audit errors; `Frt5` alias was missing; and per-character Python scanning took ~16s on 6.9 kb INTRSECT plasmids. Fixed all four (canonical `+` spacers, category/primer filtering, `Frt5`/`Frt3` aliases, C-level `str.find()` spacer-anchored scan → 0.37s).
+  * **Stale detail text in `QtRecombinationWindow` on record switch:** `products_table.selectRow(0)` did not re-emit `itemSelectionChanged` when row 0 was already selected; fixed by clearing selection and explicitly calling `_on_product_selection_changed()`.
+  * **Originating window locked behind tool windows:** Passing `parent=self` to tool `QMainWindow`/`QDialog` windows set OS `WM_TRANSIENT_FOR` ownership; switched all full tool windows to `parent=None` with explicit `owner_window` and `destroyed`-tracked `_child_windows`.
+* **Verification:** Full `.venv` pytest suite passed (`291 passed, 1 skipped`); `scripts/generate_module_index.py --check` passed; Chrome & Firefox `1.3.0` packages built cleanly in `dist/`.
+* **Open Follow-Ups:**
+  * User final review, then commit, tag `v1.3.0`, push to `origin`, and submit packages to Microsoft Store, Chrome Web Store, and Firefox Add-ons.
+
 ## 2026-12-28 — Plan 001 M4 Completion (Virtual PCR UX, Shared Splicing, Selection & Primer3 Fixes)
 * **Goal:** Complete Plan 001 Milestone M4 review fixes (Simple PCR multi-lane sets, multi-primer sets, RT-PCR intron splicing, decluttered UI), fix Main Window & Primer3 `Shift+Click` selection and `SEQUENCE_TARGET` flanking, and mark Plan 001 `Implemented`.
 * **Changes / Patches:**

@@ -323,7 +323,9 @@ class TestPcrEngine(unittest.TestCase):
         self.assertEqual([b.size for b in lanes[1].bands], [100])
         self.assertEqual([b.size for b in lanes[2].bands], [160])
 
-        # 3-primer multiplex set stays together in one lane by default
+        # 3-primer semi-nested mix (F1+R1=100 bp nested inside F1+R3=150 bp):
+        # only the shortest dominant product (100 bp) appears on the gel; the larger
+        # nested product (150 bp) is flagged and preserved in lane.meta["suppressed_amplicons"].
         multi_set = PrimerSet(
             "3-Primer Mix",
             (Primer("F1", f1), Primer("R1", reverse_complement(r1)), Primer("R3", reverse_complement(r3))),
@@ -331,7 +333,26 @@ class TestPcrEngine(unittest.TestCase):
         multi_specs = simulate_simple_pcr(tpl, [multi_set], split_pairs=False)
         multi_lanes = amplicons_to_gel_lanes(multi_specs)
         self.assertEqual(len(multi_lanes), 2)  # Ladder + 1 multiplex lane
-        self.assertEqual(sorted(int(b.size) for b in multi_lanes[1].bands), [100, 150])
+        self.assertEqual([int(b.size) for b in multi_lanes[1].bands], [100])
+        suppressed = multi_lanes[1].meta.get("suppressed_amplicons", [])
+        self.assertEqual([a.length for a in suppressed], [150])
+        self.assertIn("100 bp", suppressed[0].suppressed_by)
+
+        # Non-overlapping 4-primer multiplex set keeps BOTH bands on the gel (not nested)
+        non_overlap_set = PrimerSet(
+            "4-Primer Multiplex",
+            (
+                Primer("F1", f1),
+                Primer("R1", reverse_complement(r1)),
+                Primer("F2", f2),
+                Primer("R2", reverse_complement(r2)),
+            ),
+        )
+        no_ov_lanes = amplicons_to_gel_lanes(simulate_simple_pcr(tpl, [non_overlap_set], split_pairs=False))
+        # F1+R2 (360 bp) contains both F1+R1 (100 bp) and F2+R2 (160 bp), so F1+R2 is suppressed
+        # while the two non-overlapping short products (100 bp and 160 bp) BOTH remain on the gel!
+        self.assertEqual(sorted(int(b.size) for b in no_ov_lanes[1].bands), [100, 160])
+        self.assertEqual([a.length for a in no_ov_lanes[1].meta.get("suppressed_amplicons", [])], [360])
 
         # split_pairs=True puts distinct (fwd, rev) pairs in separate lanes
         split_specs = simulate_simple_pcr(tpl, [multi_set], split_pairs=True)

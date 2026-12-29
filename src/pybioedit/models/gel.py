@@ -46,6 +46,7 @@ class GelLane:
     is_ladder: bool = False
     group_label: str = ""
     note: str = ""
+    meta: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

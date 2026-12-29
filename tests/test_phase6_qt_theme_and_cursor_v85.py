@@ -18,7 +18,7 @@ class TestQtThemeAndCursorV85(unittest.TestCase):
             "sequence_print_window.py",
             "alignment_canvas.py",
             "seq_editor_window.py",
-            "main_window.py",
+            "entropy_dialog.py",
         ):
             src = (qt_dir / fname).read_text(encoding="utf-8")
             self.assertIn('ui_theme["canvas_bg"]', src, f"{fname} must use ui_theme['canvas_bg']")

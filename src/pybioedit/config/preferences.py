@@ -26,6 +26,8 @@ EXTERNAL_TOOL_KEYS: tuple[str, ...] = (
     "viennarna",
 )
 
+MAX_RECENT_FILES: int = 12
+
 
 def get_preferences_path() -> Path:
     """Return platform-appropriate path to PyBioEdit preferences JSON file."""
@@ -70,6 +72,21 @@ class UserPreferences:
     keybindings: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_KEYBINDINGS)
     )
+    recent_files: list[str] = field(default_factory=list)
+
+    def add_recent_file(self, path: str, max_items: int = MAX_RECENT_FILES) -> bool:
+        """Record `path` at the top of `recent_files` (deduplicated, capped at `max_items`)."""
+        raw = str(path or "").strip()
+        if not raw:
+            return False
+        norm = os.path.abspath(os.path.expanduser(raw))
+        limit = max(1, int(max_items))
+        new_list = [norm] + [p for p in self.recent_files if os.path.abspath(os.path.expanduser(p)) != norm]
+        self.recent_files = new_list[:limit]
+        return True
+
+    def clear_recent_files(self) -> None:
+        self.recent_files = []
 
     def resolved_ui_theme(self) -> dict[str, str]:
         return dict(UI_THEMES.get(self.ui_theme, UI_THEMES["Classic Light"]))
@@ -121,6 +138,7 @@ class UserPreferences:
             ncbi_api_key=self.ncbi_api_key,
             verify_ssl=self.verify_ssl,
             keybindings=dict(self.keybindings),
+            recent_files=list(self.recent_files),
         )
 
     def to_dict(self) -> dict:
@@ -198,6 +216,17 @@ class UserPreferences:
                         prefs.keybindings[act] = ""
                     elif validate_tk_shortcut(stripped):
                         prefs.keybindings[act] = stripped
+
+        if isinstance(data.get("recent_files"), list):
+            seen: set[str] = set()
+            cleaned: list[str] = []
+            for item in data["recent_files"]:
+                if isinstance(item, str) and item.strip():
+                    norm = os.path.abspath(os.path.expanduser(item.strip()))
+                    if norm not in seen:
+                        seen.add(norm)
+                        cleaned.append(norm)
+            prefs.recent_files = cleaned[:MAX_RECENT_FILES]
 
         return prefs
 

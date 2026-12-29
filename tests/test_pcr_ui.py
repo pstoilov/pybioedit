@@ -165,7 +165,18 @@ class TestPcrUiAndWiring(unittest.TestCase):
         )
         self.assertEqual(len(simple_multi_lanes[1].bands), 1)
         self.assertEqual(len(simple_multi_lanes[2].bands), 1)
-        self.assertEqual(len(simple_multi_lanes[3].bands), 2)
+        # 3-Primer Mix (F5+R5 nested inside F5+R3): shortest dominant band (140 bp) on gel,
+        # larger nested product flagged & preserved in the amplicon table!
+        self.assertEqual(len(simple_multi_lanes[3].bands), 1)
+        self.assertEqual(int(simple_multi_lanes[3].bands[0].size), 140)
+        self.assertEqual(len(simple_multi_lanes[3].meta.get("suppressed_amplicons", [])), 1)
+        self.assertEqual(win.amplicon_table.rowCount(), 4)
+        nested_rows = [
+            win.amplicon_table.item(r, 6).text()
+            for r in range(win.amplicon_table.rowCount())
+            if "nested" in (win.amplicon_table.item(r, 6).text() or "").lower()
+        ]
+        self.assertEqual(len(nested_rows), 1)
 
         # Restore single set for Open Amplicon check
         win.simple_primer_sets.set_primer_sets([

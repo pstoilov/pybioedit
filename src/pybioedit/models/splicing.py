@@ -7,6 +7,7 @@ Kept free of Qt dependencies per ADR-001.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Sequence
 
 from ..constants import COMPLEMENT_MAP
@@ -183,15 +184,49 @@ def _annotation_isoform_base_name(ann: SequenceAnnotation, genomic_name: str, id
     return base
 
 
-def extract_spliced_isoforms(genomic_record: SequenceRecord) -> list[SequenceRecord]:
-    """Build spliced mRNA/transcript records per CDS/mRNA/multi-exon annotation.
+@dataclass(frozen=True)
+class SplicedTranscriptSpec:
+    """Structured descriptor for an annotated spliced transcript in 5'->3' sense orientation."""
 
-    Splices out introns for each annotation individually:
+    name: str
+    transcript_id: str
+    category: str
+    strand: str  # "+", "-", or "*"
+    genomic_exons: tuple[tuple[int, int], ...]  # Ordered 5'->3' along direction of transcription
+    sequence: str  # Sense-oriented spliced DNA sequence
+    record: SequenceRecord
+
+    @property
+    def exon_count(self) -> int:
+        return len(self.genomic_exons)
+
+    @property
+    def length(self) -> int:
+        return len(self.sequence)
+
+
+def _annotation_transcript_id(ann: SequenceAnnotation, fallback_name: str) -> str:
+    quals = getattr(ann, "qualifiers", None) or {}
+    for qkey in ("transcript_id", "protein_id", "locus_tag", "gene"):
+        vals = quals.get(qkey)
+        if vals and vals[0]:
+            tid = str(vals[0]).strip()
+            if tid:
+                return tid
+    return fallback_name
+
+
+def list_spliced_transcripts(genomic_record: SequenceRecord) -> list[SplicedTranscriptSpec]:
+    """Extract structured spliced transcript specs (all in 5'->3' sense orientation).
+
+    Splices out introns for each CDS / mRNA / transcript / multi-exon annotation individually:
     * Multi-segment `mRNA`, `transcript`, `CDS`, `ORF`, `ncRNA`, and UCSC/Ensembl
       multi-segment `Exon` annotations concatenate their exon segments (`join(...)`).
     * Single-span `CDS` / `mRNA` / `transcript` annotations subtract overlapping
       `Intron` annotations (or intersect with gapped `Exon` annotations) on the
       same strand when present.
+    * Minus-strand (`-`) annotations are ordered 5'->3' (descending genomic coordinates)
+      and reverse-complemented so every transcript and its exon annotations are in sense orientation.
     """
     raw_seq = _clean_dna(genomic_record.ungapped_sequence_str)
     n = len(raw_seq)
@@ -210,7 +245,7 @@ def extract_spliced_isoforms(genomic_record: SequenceRecord) -> list[SequenceRec
         elif cat == "exon" and len(segs) == 1:
             single_exon_anns.append((ann.strand, segs))
 
-    staged: list[tuple[str, str, str, int]] = []
+    staged: list[tuple[str, str, str, str, list[tuple[int, int]], str]] = []
     for idx, ann in enumerate(genomic_record.annotations, start=1):
         raw_segs = ann.resolved_segments(max_len=n)
         if not raw_segs:
@@ -218,29 +253,37 @@ def extract_spliced_isoforms(genomic_record: SequenceRecord) -> list[SequenceRec
         if not is_transcript_annotation(ann, len(raw_segs)):
             continue
         segs = resolve_spliced_segments(ann, n, intron_anns, single_exon_anns)
-        if not segs:
+        valid_segs = [(s, e) for s, e in segs if 1 <= s <= e <= n]
+        if not valid_segs:
             continue
-        spliced = "".join(raw_seq[s - 1 : e] for s, e in segs if 1 <= s <= e <= n)
+
+        is_minus = ann.strand == "-"
+        ordered_exons = list(reversed(valid_segs)) if is_minus else list(valid_segs)
+        exon_seqs = [
+            _revcomp(raw_seq[s - 1 : e]) if is_minus else raw_seq[s - 1 : e]
+            for s, e in ordered_exons
+        ]
+        spliced = "".join(exon_seqs)
         if not spliced:
             continue
-        if ann.strand == "-":
-            spliced = _revcomp(spliced)
 
         base_name = _annotation_isoform_base_name(ann, genomic_record.name, idx)
+        tid = _annotation_transcript_id(ann, base_name)
         cat_label = (ann.category or "transcript").strip() or "transcript"
-        staged.append((base_name, cat_label, spliced, len(segs)))
+        strand_label = ann.strand if ann.strand in ("+", "-") else "+"
+        staged.append((base_name, tid, cat_label, strand_label, ordered_exons, spliced))
 
     name_counts: dict[str, int] = {}
     name_cat_counts: dict[tuple[str, str], int] = {}
-    for base_name, cat_label, _seq, _nex in staged:
+    for base_name, _tid, cat_label, _strand, _exons, _seq in staged:
         name_counts[base_name] = name_counts.get(base_name, 0) + 1
         name_cat_counts[(base_name, cat_label)] = name_cat_counts.get((base_name, cat_label), 0) + 1
 
     name_cat_seen: dict[tuple[str, str], int] = {}
-    isoforms: list[SequenceRecord] = []
+    specs: list[SplicedTranscriptSpec] = []
     seen_sigs: set[tuple[str, str]] = set()
 
-    for base_name, cat_label, spliced, n_exons in staged:
+    for base_name, tid, cat_label, strand_label, ordered_exons, spliced in staged:
         if name_counts[base_name] == 1:
             iso_name = base_name
         else:
@@ -256,17 +299,141 @@ def extract_spliced_isoforms(genomic_record: SequenceRecord) -> list[SequenceRec
             continue
         seen_sigs.add(sig)
 
-        isoforms.append(
-            SequenceRecord.from_str(
-                iso_name,
-                spliced,
-                description=(
-                    f"Spliced {cat_label} from {genomic_record.name} "
-                    f"({n_exons} exon{'s' if n_exons != 1 else ''}, {len(spliced)} bp)"
-                ),
-                topology="linear",
-                molecule_type="DNA",
+        n_exons = len(ordered_exons)
+        exon_anns: list[SequenceAnnotation] = []
+        cursor = 1
+        for ex_idx, (gs, ge) in enumerate(ordered_exons, start=1):
+            ex_len = ge - gs + 1
+            ex_end = cursor + ex_len - 1
+            exon_anns.append(
+                SequenceAnnotation(
+                    label=f"Exon {ex_idx}",
+                    name=f"{tid} Exon {ex_idx}",
+                    start=cursor,
+                    end=ex_end,
+                    category="Exon",
+                    color="#00838f",
+                    strand="+",
+                    segments=[(cursor, ex_end)],
+                    notes=(
+                        f"Exon {ex_idx}/{n_exons} of {tid} "
+                        f"(genomic {gs}..{ge}, strand {strand_label}; sense orientation)"
+                    ),
+                    qualifiers={
+                        "transcript_id": [tid],
+                        "exon_number": [str(ex_idx)],
+                        "genomic_location": [f"{gs}..{ge}"],
+                        "genomic_strand": [strand_label],
+                    },
+                )
+            )
+            cursor = ex_end + 1
+
+        rec = SequenceRecord.from_str(
+            iso_name,
+            spliced,
+            description=(
+                f"Spliced {cat_label} from {genomic_record.name} "
+                f"({n_exons} exon{'s' if n_exons != 1 else ''}, strand {strand_label} -> sense, {len(spliced)} bp)"
+            ),
+            annotations=exon_anns,
+            topology="linear",
+            molecule_type="DNA",
+        )
+        specs.append(
+            SplicedTranscriptSpec(
+                name=iso_name,
+                transcript_id=tid,
+                category=cat_label,
+                strand=strand_label,
+                genomic_exons=tuple(ordered_exons),
+                sequence=spliced,
+                record=rec,
             )
         )
 
-    return isoforms
+    return specs
+
+
+def extract_spliced_isoforms(
+    genomic_record: SequenceRecord,
+    *,
+    selected_indices: Sequence[int] | None = None,
+) -> list[SequenceRecord]:
+    """Build spliced sense-oriented transcript records per CDS/mRNA/multi-exon annotation."""
+    specs = list_spliced_transcripts(genomic_record)
+    if selected_indices is not None:
+        keep = {int(i) for i in selected_indices}
+        specs = [sp for idx, sp in enumerate(specs) if idx in keep]
+    return [sp.record.clone() for sp in specs]
+
+
+def extract_transcript_exons(
+    genomic_record: SequenceRecord,
+    *,
+    selected_indices: Sequence[int] | None = None,
+) -> list[SequenceRecord]:
+    """Extract individual exons from annotated transcripts in 5'->3' sense orientation.
+
+    Each returned `SequenceRecord` represents a single exon ordered 5'->3' along
+    transcription (reversed and reverse-complemented for `-`-strand transcripts)
+    and carries a full-length `Exon` annotation recording `transcript_id`,
+    `exon_number`, and original genomic coordinates/strand.
+    """
+    raw_seq = _clean_dna(genomic_record.ungapped_sequence_str)
+    n = len(raw_seq)
+    if n == 0:
+        return []
+
+    specs = list_spliced_transcripts(genomic_record)
+    if selected_indices is not None:
+        keep = {int(i) for i in selected_indices}
+        specs = [sp for idx, sp in enumerate(specs) if idx in keep]
+
+    exon_records: list[SequenceRecord] = []
+    for sp in specs:
+        is_minus = sp.strand == "-"
+        total_exons = sp.exon_count
+        tid = sp.transcript_id
+        for ex_idx, (gs, ge) in enumerate(sp.genomic_exons, start=1):
+            ex_seq = _revcomp(raw_seq[gs - 1 : ge]) if is_minus else raw_seq[gs - 1 : ge]
+            if not ex_seq:
+                continue
+            ex_len = len(ex_seq)
+            rec_name = f"{tid}_Exon{ex_idx}"
+            ann = SequenceAnnotation(
+                label=f"Exon {ex_idx}",
+                name=f"{tid} Exon {ex_idx}",
+                start=1,
+                end=ex_len,
+                category="Exon",
+                color="#00838f",
+                strand="+",
+                segments=[(1, ex_len)],
+                notes=(
+                    f"Exon {ex_idx}/{total_exons} of {tid} ({sp.category}) "
+                    f"from {genomic_record.name}:{gs}..{ge} ({sp.strand} strand -> sense)"
+                ),
+                qualifiers={
+                    "transcript_id": [tid],
+                    "exon_number": [str(ex_idx)],
+                    "total_exons": [str(total_exons)],
+                    "genomic_location": [f"{gs}..{ge}"],
+                    "genomic_strand": [sp.strand],
+                },
+            )
+            exon_records.append(
+                SequenceRecord.from_str(
+                    rec_name,
+                    ex_seq,
+                    description=(
+                        f"Exon {ex_idx}/{total_exons} of {tid} ({sp.category}, "
+                        f"genomic {gs}..{ge} {sp.strand} -> sense, {ex_len} bp)"
+                    ),
+                    annotations=[ann],
+                    topology="linear",
+                    molecule_type="DNA",
+                )
+            )
+
+    return exon_records

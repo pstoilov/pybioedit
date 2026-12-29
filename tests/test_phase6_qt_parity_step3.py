@@ -12,7 +12,8 @@ class TestQtParityStep3(unittest.TestCase):
     def test_qt_step3_classes_defined(self) -> None:
         qt_dir = Path(__file__).resolve().parents[1] / "src" / "pybioedit" / "ui_qt"
         expected = {
-            "seq_editor_window.py": {"QtAnnotationDialog", "QtSequenceEditorWindow"},
+            "annotation_dialog.py": {"QtAnnotationDialog"},
+            "seq_editor_window.py": {"QtSequenceEditorWindow"},
             "trace_window.py": {"QtVariantCallerDialog", "QtChromatogramWindow"},
             "six_frame_window.py": {"QtSixFrameOptionsDialog", "QtSortedSixFrameWindow"},
         }

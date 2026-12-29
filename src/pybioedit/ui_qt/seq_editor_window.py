@@ -31,6 +31,8 @@ from ..config.preferences import UserPreferences, load_preferences
 from ..constants import ANNOTATION_COLOR_PALETTE, CODON_TABLE, COMPLEMENT_MAP
 from ..controllers import SequenceEditorController
 from ..models import SequenceAnnotation, SequenceRecord, compute_annotated_translations
+from ..models.analysis import infer_sequence_type
+from .annotation_dialog import QtAnnotationDialog
 from .icons import get_qicon
 
 
@@ -828,124 +830,6 @@ class _QtSeqEditorCanvas(QAbstractScrollArea):
         self._sync_scrollbars()
         self.viewport().update()
 
-class QtAnnotationDialog(QDialog):
-    """Modal dialog for creating or editing a SequenceAnnotation feature."""
-
-    def __init__(
-        self,
-        seq_len: int,
-        initial: SequenceAnnotation | None = None,
-        default_start: int = 1,
-        default_end: int = 10,
-        parent=None,
-    ):
-        super().__init__(parent)
-        self.seq_len = max(1, seq_len)
-        self.result_annotation: SequenceAnnotation | None = None
-        self._color_hex = initial.color if (initial and initial.color) else ANNOTATION_COLOR_PALETTE[0]
-
-        self.setWindowTitle("Edit Feature Annotation" if initial else "Add Feature Annotation")
-        self.resize(440, 340)
-
-        root = QVBoxLayout(self)
-        form = QFormLayout()
-
-        self.label_ed = QLineEdit(initial.label if initial else "Feature", self)
-        form.addRow("Short Label:", self.label_ed)
-
-        self.name_ed = QLineEdit(initial.name if initial else "Feature", self)
-        form.addRow("Full Name:", self.name_ed)
-
-        self.cat_cb = QComboBox(self)
-        self.cat_cb.setEditable(True)
-        self.cat_cb.addItems(["CDS", "ORF", "Promoter", "Terminator", "Primer", "Origin", "Resistance", "Exon", "Intron", "Misc"])
-        self.cat_cb.setCurrentText(initial.category if initial else "CDS")
-        self.cat_cb.currentTextChanged.connect(self._on_category_changed)
-        form.addRow("Category:", self.cat_cb)
-
-        self.strand_cb = QComboBox(self)
-        self.strand_cb.addItems(["+", "-", "*"])
-        if initial is None:
-            self.strand_cb.setCurrentText("+")
-        elif initial.strand in ("+", "-"):
-            self.strand_cb.setCurrentText(initial.strand)
-        else:
-            self.strand_cb.setCurrentText("*")
-        form.addRow("Strand (+, -, * none):", self.strand_cb)
-
-        coord_row = QHBoxLayout()
-        self.start_sb = QSpinBox(self)
-        self.start_sb.setRange(1, self.seq_len)
-        self.start_sb.setValue(max(1, min(self.seq_len, initial.start if initial else default_start)))
-        self.end_sb = QSpinBox(self)
-        self.end_sb.setRange(1, self.seq_len)
-        self.end_sb.setValue(max(1, min(self.seq_len, initial.end if initial else default_end)))
-        coord_row.addWidget(QLabel("Start:", self))
-        coord_row.addWidget(self.start_sb)
-        coord_row.addWidget(QLabel("End:", self))
-        coord_row.addWidget(self.end_sb)
-        form.addRow("Coordinates (1-based):", coord_row)
-
-        col_row = QHBoxLayout()
-        self.color_ed = QLineEdit(self._color_hex, self)
-        self.color_ed.setMaximumWidth(110)
-        pick_btn = QPushButton("Pick Color...", self)
-        pick_btn.clicked.connect(self._pick_color)
-        col_row.addWidget(self.color_ed)
-        col_row.addWidget(pick_btn)
-        col_row.addStretch(1)
-        form.addRow("Color:", col_row)
-
-        self.notes_ed = QLineEdit(initial.notes if initial else "", self)
-        form.addRow("Notes:", self.notes_ed)
-
-        root.addLayout(form)
-
-        bar = QHBoxLayout()
-        bar.addStretch(1)
-        ok_btn = QPushButton("Save Feature", self)
-        ok_btn.setDefault(True)
-        ok_btn.clicked.connect(self._on_ok)
-        bar.addWidget(ok_btn)
-        cancel_btn = QPushButton("Cancel", self)
-        cancel_btn.clicked.connect(self.reject)
-        bar.addWidget(cancel_btn)
-        root.addLayout(bar)
-
-    def _on_category_changed(self, cat: str) -> None:
-        cats = ["CDS", "ORF", "Promoter", "Terminator", "Primer", "Origin", "Resistance", "Exon", "Intron", "Misc"]
-        if cat in cats:
-            self._color_hex = ANNOTATION_COLOR_PALETTE[cats.index(cat) % len(ANNOTATION_COLOR_PALETTE)]
-            self.color_ed.setText(self._color_hex)
-
-    def _pick_color(self) -> None:
-        col = QColorDialog.getColor(QColor(self.color_ed.text().strip() or "#1565c0"), self, "Select Feature Color")
-        if col.isValid():
-            self._color_hex = col.name()
-            self.color_ed.setText(self._color_hex)
-
-    def _on_ok(self) -> None:
-        lbl = self.label_ed.text().strip()
-        if not lbl:
-            QMessageBox.warning(self, "Missing Label", "Feature label cannot be empty.")
-            return
-        s1 = int(self.start_sb.value())
-        e1 = int(self.end_sb.value())
-        if e1 < s1:
-            s1, e1 = e1, s1
-        self.result_annotation = SequenceAnnotation(
-            label=lbl,
-            name=self.name_ed.text().strip() or lbl,
-            start=s1,
-            end=e1,
-            category=self.cat_cb.currentText().strip() or "Misc",
-            color=self.color_ed.text().strip() or "#1565c0",
-            strand=(self.strand_cb.currentText() if self.strand_cb.currentText() in ("+", "-") else None),
-            segments=[(s1, e1)],
-            notes=self.notes_ed.text().strip(),
-        )
-        self.accept()
-
 
 class QtSequenceEditorWindow(QMainWindow):
     """PySide6 single-sequence & feature editor window."""
@@ -955,12 +839,22 @@ class QtSequenceEditorWindow(QMainWindow):
         record: SequenceRecord,
         preferences: UserPreferences | None = None,
         on_apply: Callable[[SequenceRecord], None] | None = None,
+        seq_type: str | None = None,
+        owner_window=None,
         parent=None,
     ):
         super().__init__(parent)
         self.preferences = preferences or load_preferences()
         self.controller = SequenceEditorController(record)
         self._on_apply = on_apply
+        self._owner_window = owner_window if owner_window is not None else parent
+        self._child_windows: list[QMainWindow] = []
+        if seq_type:
+            self.seq_type = str(seq_type).strip().upper()
+        elif (record.molecule_type or "").strip().lower() == "protein":
+            self.seq_type = "AA"
+        else:
+            self.seq_type = infer_sequence_type([record])
 
         self.canvas = _QtSeqEditorCanvas(self.controller, self.preferences, parent=self)
         self.setCentralWidget(self.canvas)
@@ -1051,6 +945,18 @@ class QtSequenceEditorWindow(QMainWindow):
         pcr_act = QAction(self._theme_icon("seq.primers"), "Virtual PCR...", self)
         pcr_act.triggered.connect(self._open_virtual_pcr)
         tb.addAction(self._track_action("seq.primers", pcr_act))
+
+        recomb_act = QAction(self._theme_icon("seq.revcomp"), "Recombination...", self)
+        recomb_act.triggered.connect(self._open_recombination)
+        tb.addAction(self._track_action("seq.revcomp", recomb_act))
+
+        tx_act = QAction(self._theme_icon("seq.features"), "Extract Transcripts...", self)
+        tx_act.triggered.connect(lambda: self._open_transcript_extractor("transcripts"))
+        tb.addAction(self._track_action("seq.features", tx_act))
+
+        ex_act = QAction(self._theme_icon("seq.features"), "Extract Exons...", self)
+        ex_act.triggered.connect(lambda: self._open_transcript_extractor("exons"))
+        tb.addAction(self._track_action("seq.features", ex_act))
 
         exp_act = QAction(self._theme_icon("file.export"), "Export Graphic (SVG/PDF/PNG)...", self)
         exp_act.triggered.connect(self._open_print_export)
@@ -1401,25 +1307,41 @@ class QtSequenceEditorWindow(QMainWindow):
             self.canvas.viewport().update()
             self.statusBar().showMessage(f"Deleted feature '{lbl}'")
 
+    def _find_owner_open_callback(self):
+        p = self._owner_window or self.parent()
+        visited: set[int] = set()
+        while p is not None and id(p) not in visited:
+            visited.add(id(p))
+            if hasattr(p, "open_records_or_reuse"):
+                return lambda recs, title, _p=p: _p.open_records_or_reuse(recs, current_file=title)
+            p = getattr(p, "_owner_window", None) or (p.parent() if callable(getattr(p, "parent", None)) else None)
+        return None
+
+    def _track_child_window(self, win) -> None:
+        self._child_windows.append(win)
+        win.destroyed.connect(
+            lambda _obj=None, _w=win: self._child_windows.remove(_w) if _w in self._child_windows else None
+        )
+
     def _open_plasmid_map(self) -> None:
         from .plasmid_map_window import QtPlasmidMapWindow
 
-        win = QtPlasmidMapWindow(self.controller.record, parent=self)
+        win = QtPlasmidMapWindow(
+            self.controller.record,
+            preferences=self.preferences,
+            owner_window=self,
+            parent=None,
+        )
         win.show()
         self._map_win = win
+        self._track_child_window(win)
 
     def _open_virtual_pcr(self) -> None:
         from .pcr_window import QtVirtualPcrWindow
 
         open_recs: list[SequenceRecord] = [self.controller.record]
         seen = {(self.controller.record.name, self.controller.record.ungapped_sequence_str)}
-        on_open = None
-        p = self.parent()
-        while p is not None:
-            if hasattr(p, "open_records_or_reuse"):
-                on_open = lambda recs, title, _p=p: _p.open_records_or_reuse(recs, current_file=title)
-                break
-            p = p.parent()
+        on_open = self._find_owner_open_callback()
         app = QApplication.instance()
         if app is not None:
             for w in app.topLevelWidgets():
@@ -1437,17 +1359,82 @@ class QtSequenceEditorWindow(QMainWindow):
             initial_record_idx=0,
             on_open_records=on_open,
             preferences=self.preferences,
-            parent=self,
+            parent=None,
         )
         win.show()
         self._pcr_win = win
+        self._track_child_window(win)
+
+    def _open_recombination(self) -> None:
+        from .recombination_dialog import QtRecombinationWindow
+
+        on_open = self._find_owner_open_callback()
+
+        def _apply_site_anns(_rec_idx: int, anns: list) -> None:
+            self.controller.push_undo()
+            self.controller.record.annotations = [a.clone() for a in anns]
+            self.canvas._sync_scrollbars()
+            self.canvas.viewport().update()
+            self.statusBar().showMessage(f"Updated recombination site annotations ({len(anns)} total features).")
+
+        win = QtRecombinationWindow(
+            records=[self.controller.record],
+            initial_record_idx=0,
+            on_open_records=on_open,
+            on_apply_site_annotations=_apply_site_anns,
+            preferences=self.preferences,
+            parent=None,
+        )
+        win.show()
+        self._recomb_win = win
+        self._track_child_window(win)
 
     def _open_print_export(self) -> None:
         from .sequence_print_window import QtSequencePrintExportWindow
 
-        dlg = QtSequencePrintExportWindow(self.controller.record, parent=self)
+        dlg = QtSequencePrintExportWindow(
+            self.controller.record,
+            preferences=self.preferences,
+            parent=None,
+        )
         dlg.show()
         self._print_dlg = dlg
+        self._track_child_window(dlg)
+
+    def _open_transcript_extractor(self, mode: str = "transcripts") -> None:
+        from .transcript_extract_dialog import prompt_and_extract_transcripts_or_exons
+
+        on_open = self._find_owner_open_callback()
+        owner = self._owner_window
+        can_append = owner is not None and hasattr(owner, "controller") and hasattr(owner.controller, "records")
+        res = prompt_and_extract_transcripts_or_exons(
+            self.controller.record,
+            mode="exons" if mode == "exons" else "transcripts",
+            allow_append_current=can_append,
+            parent=self,
+        )
+        if res is None:
+            return
+        extracted, target = res
+        kind = "exon" if mode == "exons" else "spliced transcript"
+        if target == "append" and can_append:
+            owner.controller.push_undo()
+            owner.controller.records.extend(r.clone() for r in extracted)
+            if hasattr(owner, "_refresh_canvas"):
+                owner._refresh_canvas()
+            self.statusBar().showMessage(
+                f"Appended {len(extracted)} {kind}(s) to parent alignment window."
+            )
+        elif on_open is not None:
+            title = f"{self.controller.record.name}_{'exons' if mode == 'exons' else 'transcripts'}"
+            on_open(extracted, title)
+            self.statusBar().showMessage(f"Extracted {len(extracted)} {kind}(s) into alignment window.")
+        else:
+            from .main_window import QtMainWindow
+
+            win = QtMainWindow(records=extracted, preferences=self.preferences)
+            win.show()
+            self._track_child_window(win)
 
     def apply_and_close(self) -> None:
         if self._on_apply is not None:

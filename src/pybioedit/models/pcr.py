@@ -155,6 +155,7 @@ class PcrAmplicon:
     isoform_name: str = ""
     annotations: list[SequenceAnnotation] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    suppressed_by: str = ""
 
     def to_sequence_record(self) -> SequenceRecord:
         """Convert this amplicon into a linear DNA SequenceRecord."""
@@ -809,12 +810,88 @@ def _resolve_ladder(ladder: str | GelLadder) -> GelLadder:
     return BUILTIN_LADDERS["NEB 1 kb Plus"]
 
 
+def _is_amplicon_nested_in(inner: PcrAmplicon, outer: PcrAmplicon) -> bool:
+    """Return True if `inner` lies strictly inside `outer` on the same template/reaction."""
+    if inner.length >= outer.length:
+        return False
+    if (
+        inner.template_name != outer.template_name
+        or inner.isoform_name != outer.isoform_name
+        or inner.primer_set_name != outer.primer_set_name
+    ):
+        return False
+
+    o_s, o_e = outer.fwd_site.bind_start, outer.rev_site.bind_end
+    i_s, i_e = inner.fwd_site.bind_start, inner.rev_site.bind_end
+
+    outer_wraps = o_e < o_s
+    inner_wraps = i_e < i_s
+
+    if not outer_wraps and not inner_wraps:
+        return o_s <= i_s and i_e <= o_e
+
+    if outer_wraps:
+        # Outer covers [o_s..N] U [1..o_e]
+        if not inner_wraps:
+            return (i_s >= o_s) or (i_e <= o_e)
+        return i_s >= o_s and i_e <= o_e
+
+    return False
+
+
+def flag_nested_amplicons(
+    amplicons: Sequence[PcrAmplicon],
+) -> tuple[list[PcrAmplicon], list[PcrAmplicon]]:
+    """Split a reaction's amplicons into `(dominant, suppressed_larger)` products.
+
+    When a multi-primer set produces nested products on the same template/isoform
+    (where a shorter amplicon lies completely within a larger amplicon's span),
+    the shorter product outcompetes the larger one in PCR. The larger product is
+    returned in `suppressed_larger` with `suppressed_by` and a descriptive warning
+    so it can be omitted from the gel while remaining visible and flagged in the table.
+    """
+    dominant: list[PcrAmplicon] = []
+    suppressed: list[PcrAmplicon] = []
+
+    for outer in amplicons:
+        nested_shorter = [
+            inner for inner in amplicons if inner is not outer and _is_amplicon_nested_in(inner, outer)
+        ]
+        if nested_shorter:
+            shortest = min(nested_shorter, key=lambda a: (a.length, a.name))
+            short_desc = f"{shortest.fwd_site.primer_name}/{shortest.rev_site.primer_name} ({shortest.length} bp)"
+            note = f"Larger nested product (outcompeted by {short_desc}; hidden on gel)"
+            warns = list(outer.warnings)
+            if note not in warns:
+                warns.append(note)
+            flagged = PcrAmplicon(
+                name=outer.name,
+                sequence=outer.sequence,
+                length=outer.length,
+                template_name=outer.template_name,
+                primer_set_name=outer.primer_set_name,
+                fwd_site=outer.fwd_site,
+                rev_site=outer.rev_site,
+                isoform_name=outer.isoform_name,
+                annotations=[a.clone() for a in outer.annotations],
+                warnings=warns,
+                suppressed_by=short_desc,
+            )
+            suppressed.append(flagged)
+        else:
+            dominant.append(outer)
+
+    suppressed.sort(key=lambda a: (-a.length, a.name))
+    return dominant, suppressed
+
+
 def amplicons_to_gel_lanes(
     lane_specs: Sequence[tuple[str, str, Sequence[PcrAmplicon]]],
     *,
     ladder_name: str | GelLadder = "NEB 1 kb Plus",
     comigration_rel_tol: float = 0.05,
     include_ladder: bool = True,
+    suppress_nested_on_gel: bool = True,
 ) -> list[GelLane]:
     """Convert `(lane_name, group_label, amplicons)` specs into `GelLane` objects."""
     lanes: list[GelLane] = []
@@ -823,10 +900,14 @@ def amplicons_to_gel_lanes(
 
     for lane_name, group_label, raw_amps in lane_specs:
         unique = deduplicate_amplicons(raw_amps)
-        unique.sort(key=lambda a: (-a.length, a.name))
+        if suppress_nested_on_gel and len(unique) > 1:
+            dominant, suppressed = flag_nested_amplicons(unique)
+        else:
+            dominant, suppressed = list(unique), []
+        dominant.sort(key=lambda a: (-a.length, a.name))
 
         clusters: list[list[PcrAmplicon]] = []
-        for amp in unique:
+        for amp in dominant:
             if not clusters:
                 clusters.append([amp])
                 continue
@@ -885,6 +966,7 @@ def amplicons_to_gel_lanes(
                 is_ladder=False,
                 group_label=group_label,
                 note="No product" if not bands else "",
+                meta={"suppressed_amplicons": suppressed} if suppressed else {},
             )
         )
 

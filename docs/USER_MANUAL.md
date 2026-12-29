@@ -18,8 +18,8 @@ PyBioEdit can be installed from the Microsoft Store (Windows), standalone prebui
 * **Browser Connector Extension:** Install from the [Chrome Web Store](https://chromewebstore.google.com/detail/pybioedit-connector/epfagpjdibpkjinldpejommoalpljlkj) (Chrome/Edge/Brave) or [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/pybioedit-connector/).
 
 ### Interface Overview
-* **Main Window:** Displays your active sequence alignment or single-sequence workspace, sequence list on the left, ruler and residue canvas on the right, and a status bar showing cursor coordinates, selection length, and browser connector status.
-* **Toolbar & Menus:** Provide quick access to File I/O, Edit operations, View/Translation toggles, Molecular Biology windows (Plasmid Map, Restriction Digest, Virtual Gel), and Local/Remote Bioinformatics Tools.
+* **Main Window:** Displays your active sequence alignment or single-sequence workspace, sequence list on the left, ruler and residue canvas on the right, and a status bar showing cursor coordinates, selection length, and browser connector status. Use **File -> Open Recent** to reopen recently accessed files quickly.
+* **Toolbar, Menus & Independent Tool Windows:** Provide quick access to File I/O, Edit operations, View/Translation toggles, Molecular Biology windows (Sequence Editor, Plasmid Map, Restriction Digest, Virtual PCR, Site-Specific Recombination), and Local/Remote Bioinformatics Tools. Full tool and viewer windows open as independent top-level windows so you can freely raise the originating alignment window on top and launch multiple tools side-by-side.
 
 ### Supported File Formats
 | Format | Extensions | Read | Write | Notes |
@@ -71,6 +71,24 @@ PyBioEdit can be installed from the Microsoft Store (Windows), standalone prebui
   4. **Overlap Extension (SOE) PCR:** Stitch overlapping templates (including reverse-complement orientation), inspect or open the fused intermediate, and simulate flanking-primer amplification.
   5. **Spliced / Exon & cDNA PCR (RT-PCR):** Automatically splices introns per `mRNA`, `CDS`, `transcript`, and UCSC/Ensembl multi-exon annotation on a genomic template (and/or direct cDNA collections), comparing unspliced `gDNA` vs. spliced isoforms (combined or one lane per isoform) with **Open Spliced...** to inspect extracted transcripts.
 * Import primers via the **Import** dropdown from template annotations (auto-grouping Primer3 `[Set#N]` sets), open PyBioEdit windows, or pasted FASTA/TSV/CSV text; flip any primer orientation with **RevComp**; tune binding specificity and co-migration tolerance in the **Parameters** tab; and export amplicons back into PyBioEdit, FASTA, CSV, or vector SVG/PNG gel figures.
+* **Nested Product Gel Behavior:** When a multi-primer set produces nested amplicons on the same template/isoform within a single lane (a shorter product completely contained inside a larger product's span), only the shortest dominant product is rendered on the gel, while the larger outcompeted product remains listed and flagged (`[Nested]`) in the amplicons table for inspection or export.
+
+### Site-Specific Recombination (Cre / Flp / Dre / VCre)
+* Open **Tools -> Site-Specific Recombination (Cre / Flp / Dre / VCre)...** (or click **Recombination...** in the Sequence Editor or Plasmid Map toolbar) to simulate intramolecular site-specific recombination on linear or circular DNA constructs.
+* **Supported Site Families:** **Cre** (`loxP`, `lox2272`, `lox511`, `lox5171`, `lox71`, `lox66`, `lox72`), **Flp** (`FRT-48`, `FRT`, `F3`, `F5`), **Dre** (`roxP`/`rox`, `rox12`), and **VCre** (`VloxP`, `Vlox2272`), with circular origin wrap-around support and optional 1–2 bp arm mismatch tolerance (spacers are always matched strictly).
+* **Site Annotation Audit & One-Click Repair:** Automatically compares existing recombination-site annotations against verified DNA motifs, alerts you to strand flips, coordinate offsets, variant mismatches, or unannotated sites, and offers **Fix / Annotate Sites on Input**.
+* **Four Simulation Modes:**
+  1. **Single Recombinase:** Automatic excision, inversion, FLEx/DIO lock cascades, and 3-loxP terminal excision (with optional partial intermediates and excised circular episomes).
+  2. **Ordered Sequence (e.g., `Flp -> Cre`):** Step through sequential crosses (such as cKO Neo removal followed by exon deletion) while emitting intermediate and terminal alleles.
+  3. **Compare Combinations:** Evaluate single and multi-recombinase combinations (`+Cre`, `+Flp`, `+Cre+Flp`) on mixed-site/INTRSECT constructs, automatically flagging order-dependent outcomes on interleaved sites.
+  4. **Explicit Site Pair:** Recombine any two compatible sites directly.
+* **Biological Note (`lox72`):** PyBioEdit treats double-mutant `lox72` scars (`lox71 × lox66`) as effectively irreversible in automated multi-step cascades, **but high levels of Cre and prolonged Cre expression may still result in reversal**.
+* **Genotyping Handoff:** Click **Send Alleles to Virtual PCR...** to launch Virtual PCR Genotyping pre-loaded with the input allele and selected recombined product(s).
+
+### Extracting Spliced Transcripts & Individual Exons
+* **Sequence -> Extract Spliced Transcripts...** (also in the row context menu and Sequence Editor toolbar) detects annotated `mRNA`, `CDS`, `transcript`, `ORF`, `ncRNA`, and multi-segment `Exon` features, splices out introns for all or selected transcripts, orients every transcript in **5'→3' sense direction** (reverse-complementing `-`-strand transcripts), annotates exon boundaries on each spliced transcript, and opens the results in a new window or appends them to the current window.
+* **Sequence -> Extract Exons from Transcripts...** extracts individual exons from all or selected transcripts in **5'→3' sense orientation** (numbered 1..N along the direction of transcription, with `transcript_id`, `exon_number`, and original genomic coordinates stored in each exon's annotation).
+* If the active sequence lacks suitable transcript/CDS/mRNA annotations, PyBioEdit displays an informative notice.
 
 ---
 
