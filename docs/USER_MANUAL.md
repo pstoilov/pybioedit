@@ -63,6 +63,15 @@ PyBioEdit can be installed from the Microsoft Store (Windows), standalone prebui
 * Scan sequences against PyBioEdit's built-in restriction enzyme library with optional **Dam/Dcm methylation blocking**.
 * Run single or multi-enzyme **Virtual Digests**, compare digest patterns across constructs, and simulate **Agarose/PAGE Virtual Gels** with built-in or custom DNA ladders and **Southern Blot** probe hybridization overlays.
 
+### Virtual PCR & Gel Simulation
+* Open **Tools -> Virtual PCR...** (or launch from the Sequence Editor or Plasmid Map toolbar) to simulate in-silico PCR reactions and inspect live virtual agarose gels across five modes:
+  1. **Simple PCR:** Test one or more named **Primer Sets** (each supporting **2 or more primers** for standard pairs or 3+/multiplex reactions) in separate gel lanes, with an optional *Separate lane per primer pair* toggle.
+  2. **Nested PCR:** Simulate two-stage outer (Round 1) and inner (Round 2) primer sets with optional side-by-side lanes.
+  3. **Genotyping (Multi-Sample):** Combine allele templates into named samples (with one-click WT / Het / Hom + **NTC / H₂O** presets) and run across one or more Primer Sets to render grouped `Sample × Primer Set` lanes with automatic co-migration `(Nx)` indicators.
+  4. **Overlap Extension (SOE) PCR:** Stitch overlapping templates (including reverse-complement orientation), inspect or open the fused intermediate, and simulate flanking-primer amplification.
+  5. **Spliced / Exon & cDNA PCR (RT-PCR):** Automatically splices introns per `mRNA`, `CDS`, `transcript`, and UCSC/Ensembl multi-exon annotation on a genomic template (and/or direct cDNA collections), comparing unspliced `gDNA` vs. spliced isoforms (combined or one lane per isoform) with **Open Spliced...** to inspect extracted transcripts.
+* Import primers via the **Import** dropdown from template annotations (auto-grouping Primer3 `[Set#N]` sets), open PyBioEdit windows, or pasted FASTA/TSV/CSV text; flip any primer orientation with **RevComp**; tune binding specificity and co-migration tolerance in the **Parameters** tab; and export amplicons back into PyBioEdit, FASTA, CSV, or vector SVG/PNG gel figures.
+
 ---
 
 ## Part 4: Bioinformatics Tools (Local & Remote)

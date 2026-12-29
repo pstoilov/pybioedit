@@ -267,7 +267,11 @@ class AlignmentController:
         blk = self.normalized_block_selection()
         if blk is not None:
             r0, r1, c0, c1 = blk
-            lines = ["".join(self.records[r].seq[c0 : c1 + 1]) for r in range(r0, r1 + 1)]
+            lines = [
+                "".join(self.records[r].seq[c0 : c1 + 1])
+                for r in range(r0, r1 + 1)
+                if c0 < len(self.records[r].seq)
+            ]
             return "\n".join(lines)
         rec = self.records[self.cursor_row]
         if 0 <= self.cursor_col < len(rec.seq):

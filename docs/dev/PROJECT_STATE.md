@@ -8,7 +8,7 @@
 
 * **Active Branch:** `main` (release branches follow `release/v1.2.*`; releases are published on annotated `v*` tags).
 * **Latest Tagged Release:** `v1.2.0` (preceded by `v1.1.0`, `v1.0.2`, `v1.0.0`).
-* **Codebase Size:** 73+ Python modules (~28k+ lines) in `src/pybioedit/`, 11 JS modules (~1.2k lines) in `browser-extension/`, 59+ test files (229+ unit tests).
+* **Codebase Size:** 77 Python modules (~33k+ lines) in `src/pybioedit/`, 11 JS modules (~1.2k lines) in `browser-extension/`, 61+ test files (270+ unit tests).
 * **Primary Stack:** Python 3.10+ (CI builds on 3.12), PySide6 (Qt6), `primer3-py`, `qtawesome`, optional `biopython`.
 * **CI/CD Targets:** Ubuntu (`ubuntu-latest`), openSUSE Leap (`registry.opensuse.org/opensuse/leap:latest`), Windows (`windows-latest`), macOS arm64 (`macos-latest`), plus Chrome `.zip` & Firefox `.xpi` browser extension packages.
 
@@ -22,7 +22,7 @@
 | **Controllers & Undo** | `controllers/*.py` | Stable | Decoupled from Qt widgets; supports multi-row selection, degap, shift-click ranges. |
 | **Multi-Format I/O & Export** | `io/*.py` | Stable | FASTA, GenBank, SnapGene `.dna`, Clustal, PHYLIP, EMBL/FASTQ/Stockholm/NEXUS, AB1/SCF, SVG/PDF/PNG. |
 | **Alignment & Editor UI** | `ui_qt/main_window.py`, `alignment_canvas.py`, `seq_editor_window.py` | Active | Shading modes: Color, Identity, Conservation (AMAS), Dots; Zappo/Taylor AA schemes; grouped `QTreeWidget` shortcuts. |
-| **Molecular Biology UI** | `plasmid_map_window.py`, `digest_window.py`, `digest_compare_window.py`, `gel_canvas.py`, `trace_window.py` | Stable | Circular/linear maps, virtual digests, Southern blot overlays, Sanger trace peak editing with in-place drag-and-drop and unsaved-edit confirmation. |
+| **Molecular Biology UI** | `plasmid_map_window.py`, `digest_window.py`, `digest_compare_window.py`, `pcr_window.py`, `gel_canvas.py`, `trace_window.py` | Stable | Circular/linear maps, virtual digests, Virtual PCR (5 workflows + shared `models/splicing.py`), Southern blot overlays, Sanger trace peak editing with in-place drag-and-drop and unsaved-edit confirmation. |
 | **Local CLI Tools** | `tools/aligners.py`, `local_blast.py`, `primer3_tool.py`, `plannotate_tool.py`, `vienna_rna.py` | Active | MUSCLE v5.3 bundled in CI; MAFFT, ClustalO, BLAST+, pLannotate, and ViennaRNA are user-installed. |
 | **ViennaRNA Interface** | `tools/vienna_rna.py`, `ui_qt/rna_fold_dialog.py` | Active | Full 4-tab parameter selection (`RnaFoldOptions.build_cli_args()`), live CLI preview, `RNAfold`/`RNAalifold`/`RNAcofold`/`RNAplot` (`-t 0..4`, MFE/Centroid re-plot, `&` XML sanitization, arc fallback). |
 | **Remote REST Tools** | `tools/remote/*.py` | Stable | NCBI QBLAST, NCBI Entrez (including Gene -> ELink/EFetch), UCSC API, Addgene, Ensembl (new & legacy UI), UniProtKB. |
@@ -42,8 +42,8 @@
 
 | Plan | Feature | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| [`001-pcr-workflow.md`](plans/001-pcr-workflow.md) | Virtual PCR Workflow & Gel Simulation | `Approved` | **1st**: Simple, Nested, Genotyping (`Sample × Primer Set`), Overlap, & Spliced-Exon/cDNA PCR. Ready for M2 (`models/pcr.py`). |
-| [`003-cre-frt-recombination.md`](plans/003-cre-frt-recombination.md) | Cre/FRT Site-Specific Recombination | `Draft` | **2nd**: generates WT/Floxed/KO alleles to feed directly into Virtual PCR & cloning. |
+| [`001-pcr-workflow.md`](plans/001-pcr-workflow.md) | Virtual PCR Workflow & Gel Simulation | `Implemented` | **1st (Shipped on `main`)**: Simple, Nested, Genotyping (`Sample × Primer Set`), Overlap, & Spliced-Exon/cDNA PCR + shared `models/splicing.py`. |
+| [`003-cre-frt-recombination.md`](plans/003-cre-frt-recombination.md) | Cre/FRT Site-Specific Recombination | `Draft` | **Next**: generates WT/Floxed/KO alleles to feed directly into Virtual PCR & cloning. |
 | [`002-cloning-projects.md`](plans/002-cloning-projects.md) | Cloning Project Planning & Verification | `Draft` | **3rd**: Restriction, Gibson, In-Fusion, Gateway, Golden Gate, Recombineering + intron-aware frame & trace checks. |
 
 *Deferred maintenance and bug triage are tracked on GitHub Issues using `.github/ISSUE_TEMPLATE/` (`status:parked`, `status:needs-design`, `status:ready`).*

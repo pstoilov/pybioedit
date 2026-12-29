@@ -1814,10 +1814,12 @@ def build_connector_selection_payload(
         is_sub = False
         seq_range = None
         if explicit_row is None and blk is not None and blk[0] <= row_idx <= blk[1]:
+            if blk[2] >= len(rec.seq):
+                continue
             raw_slice = "".join(rec.seq[blk[2] : min(len(rec), blk[3] + 1)])
             seq_str = "".join(ch for ch in raw_slice if ch not in ("-", ".", " "))
             is_sub = True
-            seq_range = {"start": blk[2] + 1, "end": blk[3] + 1}
+            seq_range = {"start": blk[2] + 1, "end": min(len(rec), blk[3] + 1)}
         else:
             seq_str = "".join(ch for ch in rec.seq if ch not in ("-", ".", " "))
 

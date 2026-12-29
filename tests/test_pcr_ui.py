@@ -138,9 +138,46 @@ class TestPcrUiAndWiring(unittest.TestCase):
 
         # Auto-seeded from WT primer annotations -> 1 ladder + 1 sample lane, 1 amplicon (140 bp)
         self.assertEqual(win.current_workflow_mode(), "simple")
+        self.assertEqual([win.left_tabs.tabText(i) for i in range(win.left_tabs.count())], ["Setup", "Parameters"])
+        self.assertIsNotNone(win.simple_primers.import_btn.menu())
+        win.min_3prime_sb.setValue(15)
+        self.assertIn("15 bp", win.param_summary_lbl.text())
+        win._reset_default_parameters()
+        self.assertIn("12 bp", win.param_summary_lbl.text())
         self.assertEqual(len(win.gel_canvas.lanes), 2)
         self.assertEqual(win.amplicon_table.rowCount(), 1)
         self.assertEqual(win.amplicon_table.item(0, 3).text(), "140")
+
+        # 1b. Simple PCR with two Primer Sets -> separate lanes for different primer pairs,
+        #     plus a 3-primer multiplex set (>2 primers per set) in its own lane
+        win.simple_primer_sets.set_primer_sets([
+            ("Pair 1 (5p)", [Primer("F5", f5), Primer("R5", reverse_complement(r5))]),
+            ("Pair 2 (3p)", [Primer("F3", f3), Primer("R3", reverse_complement(r3))]),
+            (
+                "3-Primer Mix",
+                [Primer("F5", f5), Primer("R5", reverse_complement(r5)), Primer("R3", reverse_complement(r3))],
+            ),
+        ])
+        simple_multi_lanes = win.run_simulation()
+        self.assertEqual(
+            [l.name for l in simple_multi_lanes[1:]],
+            ["Pair 1 (5p)", "Pair 2 (3p)", "3-Primer Mix"],
+        )
+        self.assertEqual(len(simple_multi_lanes[1].bands), 1)
+        self.assertEqual(len(simple_multi_lanes[2].bands), 1)
+        self.assertEqual(len(simple_multi_lanes[3].bands), 2)
+
+        # Restore single set for Open Amplicon check
+        win.simple_primer_sets.set_primer_sets([
+            ("Set 1", [Primer("F5", f5), Primer("R5", reverse_complement(r5))]),
+        ])
+        # Verify one-click RevComp button flips and restores selected primer row
+        win.simple_primers.table.selectRow(1)
+        win.simple_primers._revcomp_selected_rows()
+        self.assertEqual(win.simple_primers.primers()[1].sequence, r5)
+        win.simple_primers._revcomp_selected_rows()
+        self.assertEqual(win.simple_primers.primers()[1].sequence, reverse_complement(r5))
+        win.run_simulation()
 
         win.open_selected_amplicons()
         self.assertEqual(len(opened_batches), 1)
@@ -184,7 +221,7 @@ class TestPcrUiAndWiring(unittest.TestCase):
         self.assertEqual(len(ov_lanes[1].bands), 1)
         self.assertTrue(win_ov.open_fused_btn.isEnabled())
 
-        # 5. Spliced / Exon & cDNA mode (Case A)
+        # 5. Spliced / Exon & cDNA mode (Case A + separate isoform lanes + Open Spliced Isoforms)
         ex1 = f5 + ("A" * 20)
         ex2 = "C" * 50
         ex3 = ("A" * 20) + r5
@@ -196,13 +233,22 @@ class TestPcrUiAndWiring(unittest.TestCase):
                 SequenceAnnotation(label="Iso_Short", category="mRNA", strand="+", segments=[(1, 40), (331, 370)]),
             ],
         )
-        win_sp = QtVirtualPcrWindow(records=[g_rec])
+        win_sp = QtVirtualPcrWindow(records=[g_rec], on_open_records=_capture_open)
         win_sp.set_workflow_mode("spliced")
         win_sp.spliced_primers.set_primers([Primer("F", f5), Primer("R", reverse_complement(r5))])
         sp_lanes = win_sp.run_simulation()
         self.assertEqual([l.name for l in sp_lanes[1:]], ["gDNA", "mRNA / cDNA"])
         self.assertEqual(len(sp_lanes[1].bands), 1)
         self.assertEqual(len(sp_lanes[2].bands), 2)
+        self.assertTrue(win_sp.open_spliced_isoforms_btn.isEnabled())
+
+        # Per-isoform lane mode shows gDNA + each spliced CDS/mRNA isoform separately
+        win_sp.spliced_sep_isoforms_chk.setChecked(True)
+        sp_sep_lanes = win_sp.run_simulation()
+        self.assertEqual([l.name for l in sp_sep_lanes[1:]], ["gDNA", "Iso_Long", "Iso_Short"])
+        self.assertEqual(int(sp_sep_lanes[1].bands[0].size), 370)
+        self.assertEqual(int(sp_sep_lanes[2].bands[0].size), 130)
+        self.assertEqual(int(sp_sep_lanes[3].bands[0].size), 80)
 
         # 6. QtMainWindow entry point wiring
         mw = QtMainWindow(records=[rec_wt, rec_flox])

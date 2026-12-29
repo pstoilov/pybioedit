@@ -324,6 +324,7 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                         blk is not None
                         and blk[0] <= r_idx <= blk[1]
                         and blk[2] <= c_idx <= blk[3]
+                        and c_idx < len(rec.seq)
                     )
 
                     # Determine reference/consensus match for Identity & Dots modes
@@ -633,18 +634,27 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                     self._inline_rename_timer.stop()
             self.status_changed.emit(f"Selected: {self.controller.records[row].name}")
         else:
+            max_c = self.controller.max_cols
+            if max_c > 0:
+                col = min(col, max_c - 1)
             if mods & Qt.KeyboardModifier.ShiftModifier:
                 anchor = self.controller.block_drag_anchor
                 if anchor is None:
                     a_row = prev_row if 0 <= prev_row < len(self.controller.records) else row
                     a_col = max(0, prev_col)
+                    if max_c > 0:
+                        a_col = min(a_col, max_c - 1)
                     anchor = (a_row, a_col)
                 self.controller.block_drag_anchor = anchor
-                self.controller.block_selection = (anchor[0], anchor[1], row, col)
-                self.controller.cursor_col = col
                 r0, r1 = min(anchor[0], row), max(anchor[0], row)
                 c0, c1 = min(anchor[1], col), max(anchor[1], col)
-                self.controller.selected_rows = set(range(r0, r1 + 1))
+                self.controller.block_selection = (r0, r1, c0, c1)
+                self.controller.cursor_col = col
+                self.controller.selected_rows = {
+                    r
+                    for r in range(r0, r1 + 1)
+                    if c0 < len(self.controller.records[r].seq)
+                }
                 self._dragging_block = False
                 self.status_changed.emit(
                     f"Block Selection: Rows {r0 + 1}-{r1 + 1}, Cols {c0 + 1}-{c1 + 1} ({c1 - c0 + 1} cols)"
@@ -671,6 +681,9 @@ class QtAlignmentCanvas(QAbstractScrollArea):
         if self._dragging_block and self.controller.block_drag_anchor is not None:
             row, col = self._pos_to_row_col(pos.x(), pos.y())
             if row is not None and col is not None:
+                max_c = self.controller.max_cols
+                if max_c > 0:
+                    col = min(col, max_c - 1)
                 ar, ac = self.controller.block_drag_anchor
                 self.controller.cursor_row = row
                 self.controller.cursor_col = col
@@ -680,12 +693,13 @@ class QtAlignmentCanvas(QAbstractScrollArea):
                     c0, c1 = ac, col
                 else:
                     c0, c1 = ac, ac
-                self.controller.block_selection = (
-                    min(ar, row),
-                    max(ar, row),
-                    c0,
-                    c1,
-                )
+                r0, r1 = min(ar, row), max(ar, row)
+                self.controller.block_selection = (r0, r1, c0, c1)
+                self.controller.selected_rows = {
+                    r
+                    for r in range(r0, r1 + 1)
+                    if c0 < len(self.controller.records[r].seq)
+                }
                 self.viewport().update()
             return
 

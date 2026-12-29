@@ -203,7 +203,19 @@ class Primer3Tool(BaseLocalTool):
         global_args: dict[str, Any] = {}
         for k, v in pairs:
             if k.startswith("SEQUENCE_"):
-                seq_args[k] = v
+                if k in ("SEQUENCE_TARGET", "SEQUENCE_EXCLUDED_REGION") and isinstance(v, str):
+                    intervals = [
+                        [int(p) for p in tok.split(",")]
+                        for tok in v.split()
+                        if "," in tok
+                    ]
+                    seq_args[k] = intervals
+                elif k == "SEQUENCE_INCLUDED_REGION" and isinstance(v, str):
+                    toks = [tok for tok in v.split() if "," in tok]
+                    if toks:
+                        seq_args[k] = [int(p) for p in toks[0].split(",")]
+                else:
+                    seq_args[k] = v
             elif k.startswith("PRIMER_"):
                 global_args[k] = v
 

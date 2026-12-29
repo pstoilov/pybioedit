@@ -8,6 +8,7 @@ reused across Virtual PCR, Cre/FRT genotyping, and Cloning.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Literal, Sequence
 
 from ..constants import COMPLEMENT_MAP
@@ -22,6 +23,7 @@ from .gel import (
     get_all_ladders,
 )
 from .sequence import SequenceAnnotation, SequenceRecord
+from .splicing import extract_spliced_isoforms
 
 _IUPAC_MATCHES: dict[str, frozenset[str]] = {
     "A": frozenset("A"),
@@ -41,7 +43,19 @@ _IUPAC_MATCHES: dict[str, frozenset[str]] = {
     "N": frozenset("ACGT"),
 }
 
-_TRANSCRIPT_CATEGORIES = frozenset({"mrna", "transcript", "cds"})
+_PRIMER3_NOTE_SET_RE = re.compile(r"\[Set#(\d+)\]", re.IGNORECASE)
+_PRIMER3_NAME_SET_RE = re.compile(
+    r"(?:^|[_\-\s])P(\d+)[_\-](?:F|R|FWD|REV|LEFT|RIGHT|L|O)(?:$|[_\-\s])",
+    re.IGNORECASE,
+)
+_EXPLICIT_PRIMER_5TO3_RE = re.compile(
+    r"5['′]?-([ACGTURYKMSWBDHVN]{6,})-3['′]?",
+    re.IGNORECASE,
+)
+_REVERSE_PRIMER_NAME_RE = re.compile(
+    r"(?:^|[_\-\s])(?:R\d*|REV(?:ERSE)?|RIGHT|DOWN(?:STREAM)?|ANTI(?:SENSE)?|P\d+[_\-](?:R|REV|RIGHT))(?:$|[_\-\s])",
+    re.IGNORECASE,
+)
 
 
 def clean_dna_sequence(raw: str) -> str:
@@ -162,14 +176,57 @@ def primer_from_record(record: SequenceRecord) -> Primer:
     return Primer(name=record.name, sequence=record.ungapped_sequence_str)
 
 
-def extract_primers_from_annotations(record: SequenceRecord) -> list[Primer]:
-    """Extract Primer objects from `SequenceAnnotation.is_primer` features."""
+def _finalize_annotated_primer_group(
+    entries: list[tuple[SequenceAnnotation, int, str, bool, str]],
+) -> list[Primer]:
+    """Convert raw `(ann, start_pos, frag, is_rev, tail)` entries into 5'->3' Primers.
+
+    Explicit `strand == "-"` or `5'-...-3'` note orientation is always honored.
+    When an annotated set has >=2 primers and none is marked on the `-` strand
+    (common when annotating primers manually with default `+` or `*` strand or
+    importing uncomplemented GenBank `primer_bind` features), reverse-named
+    primers—or, for a 2-primer pair, the downstream primer—are reverse complemented.
+    """
+    if not entries:
+        return []
+
+    rev_flags = [item[3] for item in entries]
+    if len(entries) >= 2 and not any(rev_flags):
+        name_rev = [
+            bool(
+                _REVERSE_PRIMER_NAME_RE.search(ann.name or "")
+                or _REVERSE_PRIMER_NAME_RE.search(ann.label or "")
+            )
+            for ann, _pos, _frag, _is_rev, _tail in entries
+        ]
+        if any(name_rev) and not all(name_rev):
+            rev_flags = name_rev
+        elif len(entries) == 2 and entries[0][1] != entries[1][1]:
+            downstream_idx = 0 if entries[0][1] > entries[1][1] else 1
+            rev_flags[downstream_idx] = True
+
+    out: list[Primer] = []
+    for (ann, _pos, frag, _raw_rev, tail), is_rev in zip(entries, rev_flags):
+        seq = reverse_complement(frag) if is_rev else frag
+        out.append(
+            Primer(
+                name=ann.name or ann.label or "Primer",
+                sequence=seq,
+                tail_5prime=tail,
+            )
+        )
+    return out
+
+
+def _collect_annotated_primer_entries(
+    record: SequenceRecord,
+) -> list[tuple[SequenceAnnotation, int, str, bool, str, int | None]]:
     raw_seq = clean_dna_sequence(record.ungapped_sequence_str)
     n = len(raw_seq)
     if n == 0:
         return []
 
-    primers: list[Primer] = []
+    entries: list[tuple[SequenceAnnotation, int, str, bool, str, int | None]] = []
     for ann in record.annotations:
         if not ann.is_primer:
             continue
@@ -179,17 +236,69 @@ def extract_primers_from_annotations(record: SequenceRecord) -> list[Primer]:
         frag = "".join(raw_seq[s - 1 : e] for s, e in segs if 1 <= s <= e <= n)
         if not frag:
             continue
-        if ann.strand == "-":
-            frag = reverse_complement(frag)
+
+        is_rev = ann.strand == "-"
+        if not is_rev:
+            m_seq = _EXPLICIT_PRIMER_5TO3_RE.search(ann.notes or "")
+            if m_seq:
+                noted = clean_dna_sequence(m_seq.group(1))
+                rc_frag = reverse_complement(frag)
+                if noted.endswith(rc_frag) and not noted.endswith(frag):
+                    is_rev = True
+
         tail = clean_dna_sequence(getattr(ann, "tail_5prime", "") or "")
-        primers.append(
-            Primer(
-                name=ann.name or ann.label or "Primer",
-                sequence=frag,
-                tail_5prime=tail,
-            )
-        )
-    return primers
+        set_num: int | None = None
+        m_note = _PRIMER3_NOTE_SET_RE.search(ann.notes or "")
+        if m_note:
+            set_num = int(m_note.group(1))
+        else:
+            for candidate in (ann.name or "", ann.label or ""):
+                m_name = _PRIMER3_NAME_SET_RE.search(candidate)
+                if m_name:
+                    set_num = int(m_name.group(1))
+                    break
+
+        entries.append((ann, segs[0][0], frag, is_rev, tail, set_num))
+    return entries
+
+
+def extract_primers_from_annotations(record: SequenceRecord) -> list[Primer]:
+    """Extract Primer objects from `SequenceAnnotation.is_primer` features."""
+    raw_entries = _collect_annotated_primer_entries(record)
+    if not raw_entries:
+        return []
+    return _finalize_annotated_primer_group(
+        [(ann, pos, frag, is_rev, tail) for ann, pos, frag, is_rev, tail, _sn in raw_entries]
+    )
+
+
+def extract_primer_sets_from_annotations(
+    record: SequenceRecord,
+    *,
+    default_set_name: str = "Set 1",
+) -> list[PrimerSet]:
+    """Group annotated primer features into PrimerSets (preserving Primer3 `[Set#N]` groups)."""
+    raw_entries = _collect_annotated_primer_entries(record)
+    if not raw_entries:
+        return []
+
+    tagged_groups: dict[int, list[tuple[SequenceAnnotation, int, str, bool, str]]] = {}
+    untagged: list[tuple[SequenceAnnotation, int, str, bool, str]] = []
+
+    for ann, pos, frag, is_rev, tail, set_num in raw_entries:
+        item = (ann, pos, frag, is_rev, tail)
+        if set_num is not None:
+            tagged_groups.setdefault(set_num, []).append(item)
+        else:
+            untagged.append(item)
+
+    sets: list[PrimerSet] = []
+    for num in sorted(tagged_groups):
+        sets.append(PrimerSet(f"Set {num}", tuple(_finalize_annotated_primer_group(tagged_groups[num]))))
+    if untagged:
+        label = default_set_name if not sets else "Annotated Primers"
+        sets.append(PrimerSet(label, tuple(_finalize_annotated_primer_group(untagged))))
+    return sets
 
 
 def _scan_strand_binding_sites(
@@ -452,7 +561,11 @@ def simulate_pcr_reaction(
                         f"Mismatches: {fwd.primer_name}={fwd.mismatches}, {rev.primer_name}={rev.mismatches}"
                     )
 
-                iso_suffix = f" ({isoform_name})" if isoform_name else ""
+                iso_suffix = (
+                    f" ({isoform_name})"
+                    if (isoform_name and isoform_name != template.name)
+                    else ""
+                )
                 amp_name = f"{template.name}{iso_suffix} [{fwd.primer_name}/{rev.primer_name}]"
                 amplicons.append(
                     PcrAmplicon(
@@ -471,6 +584,43 @@ def simulate_pcr_reaction(
 
     amplicons.sort(key=lambda a: (-a.length, a.template_name, a.name))
     return amplicons
+
+
+def simulate_simple_pcr(
+    template: SequenceRecord,
+    primer_sets: Sequence[PrimerSet],
+    *,
+    split_pairs: bool = False,
+    **opts,
+) -> list[tuple[str, str, list[PcrAmplicon]]]:
+    """Simulate Simple PCR for one template across one or more PrimerSets.
+
+    Each PrimerSet (containing 2 or more primers) produces its own lane so
+    products from different primer pairs/sets are displayed in separate lanes.
+    When `split_pairs=True`, distinct `(forward, reverse)` primer pairs within
+    a set are further separated into individual lanes.
+    """
+    lane_specs: list[tuple[str, str, list[PcrAmplicon]]] = []
+    multi_sets = len(primer_sets) > 1
+    for pset in primer_sets:
+        amps = simulate_pcr_reaction([template], pset, **opts)
+        if not split_pairs:
+            lane_specs.append((pset.name, template.name, amps))
+            continue
+
+        if not amps:
+            lane_specs.append((pset.name, template.name, []))
+            continue
+
+        by_pair: dict[tuple[str, str], list[PcrAmplicon]] = {}
+        for amp in amps:
+            pair_key = (amp.fwd_site.primer_name, amp.rev_site.primer_name)
+            by_pair.setdefault(pair_key, []).append(amp)
+
+        group_lbl = f"{template.name} — {pset.name}" if multi_sets else template.name
+        for (fwd_name, rev_name), pair_amps in by_pair.items():
+            lane_specs.append((f"{fwd_name} / {rev_name}", group_lbl, pair_amps))
+    return lane_specs
 
 
 def simulate_nested_pcr(
@@ -596,72 +746,44 @@ def simulate_overlap_pcr(
     return fused, amplicons
 
 
-def extract_spliced_isoforms(genomic_record: SequenceRecord) -> list[SequenceRecord]:
-    """Build spliced mRNA/transcript records from multi-segment annotations (Case A)."""
-    raw_seq = clean_dna_sequence(genomic_record.ungapped_sequence_str)
-    n = len(raw_seq)
-    if n == 0:
-        return []
-
-    isoforms: list[SequenceRecord] = []
-    seen_sigs: set[tuple[str, str]] = set()
-
-    for idx, ann in enumerate(genomic_record.annotations, start=1):
-        cat = (ann.category or "").strip().lower()
-        if cat not in _TRANSCRIPT_CATEGORIES:
-            continue
-        segs = ann.resolved_segments(max_len=n)
-        if not segs:
-            continue
-        spliced = "".join(raw_seq[s - 1 : e] for s, e in segs if 1 <= s <= e <= n)
-        if not spliced:
-            continue
-        if ann.strand == "-":
-            spliced = reverse_complement(spliced)
-
-        iso_name = (ann.name or ann.label or f"{genomic_record.name}_isoform_{idx}").strip()
-        sig = (iso_name, spliced)
-        if sig in seen_sigs:
-            continue
-        seen_sigs.add(sig)
-
-        isoforms.append(
-            SequenceRecord.from_str(
-                iso_name,
-                spliced,
-                description=f"Spliced {ann.category or 'transcript'} from {genomic_record.name} ({len(segs)} exons)",
-                topology="linear",
-                molecule_type="DNA",
-            )
-        )
-
-    return isoforms
-
-
 def simulate_spliced_pcr(
     primer_set: PrimerSet,
     *,
     genomic_record: SequenceRecord | None = None,
     cdna_records: Sequence[SequenceRecord] = (),
+    separate_isoform_lanes: bool = False,
+    include_gdna: bool = True,
     **opts,
 ) -> dict[str, list[PcrAmplicon]]:
     """Simulate PCR on genomic DNA vs. spliced mRNA/cDNA isoforms."""
     lanes: dict[str, list[PcrAmplicon]] = {}
     if genomic_record is not None:
-        lanes["gDNA"] = simulate_pcr_reaction([genomic_record], primer_set, **opts)
+        if include_gdna:
+            lanes["gDNA"] = simulate_pcr_reaction([genomic_record], primer_set, **opts)
         isoforms = extract_spliced_isoforms(genomic_record)
     else:
         isoforms = []
 
     all_cdna: list[SequenceRecord] = list(isoforms) + list(cdna_records)
     if all_cdna:
-        cdna_amps: list[PcrAmplicon] = []
-        for iso in all_cdna:
-            cdna_amps.extend(
-                simulate_pcr_reaction([iso], primer_set, isoform_name=iso.name, **opts)
-            )
-        cdna_amps.sort(key=lambda a: (-a.length, a.isoform_name, a.name))
-        lanes["mRNA / cDNA"] = cdna_amps
+        if separate_isoform_lanes:
+            for iso in all_cdna:
+                lane_key = iso.name
+                suffix = 2
+                while lane_key in lanes:
+                    lane_key = f"{iso.name} ({suffix})"
+                    suffix += 1
+                lanes[lane_key] = simulate_pcr_reaction(
+                    [iso], primer_set, isoform_name=iso.name, **opts
+                )
+        else:
+            cdna_amps: list[PcrAmplicon] = []
+            for iso in all_cdna:
+                cdna_amps.extend(
+                    simulate_pcr_reaction([iso], primer_set, isoform_name=iso.name, **opts)
+                )
+            cdna_amps.sort(key=lambda a: (-a.length, a.isoform_name, a.name))
+            lanes["mRNA / cDNA"] = cdna_amps
 
     return lanes
 

@@ -65,6 +65,35 @@ class TestPrimer3FiveTabDialogAndExecution(unittest.TestCase):
             self.assertEqual(len(res.added_annotations["HBB_Region"]), 2)
             self.assertIn("GAATTC", res.added_annotations["HBB_Region"][0].notes)
 
+    def test_primer3_py_target_flanks_region_and_multi_excluded_works(self) -> None:
+        from pybioedit.tools.primer3_tool import HAS_PRIMER3_PY
+
+        if not HAS_PRIMER3_PY:
+            self.skipTest("primer3-py not installed")
+
+        # Realistic genomic-like template (pUC18 snippet) with target 140..360 -> primers must flank it
+        from pybioedit.io.registry import read_sequence_file
+
+        puc = read_sequence_file(Path(__file__).resolve().parents[1] / "examples" / "pUC18.gb")[0]
+        tpl = SequenceRecord.from_str("Slice", puc.ungapped_sequence_str[:600])
+
+        cfg = Primer3Config(
+            targets=[(140, 360)],
+            excluded_regions=[(150, 200), (260, 310)],
+            product_size_ranges="250-580",
+            primer_num_return=2,
+        )
+        tool = Primer3Tool()
+        res = tool.run(ToolJobSpec(tool_id="primer3_core", records=[tpl], params={"primer3_config": cfg}))
+        self.assertTrue(res.success)
+        anns = res.added_annotations.get("Slice", [])
+        self.assertGreaterEqual(len(anns), 2)
+        left_ann = next(a for a in anns if a.strand == "+")
+        right_ann = next(a for a in anns if a.strand == "-")
+        # Forward primer must end before target start (140); reverse primer must start after target end (360)
+        self.assertLess(left_ann.end, 140)
+        self.assertGreater(right_ann.start, 360)
+
 
 if __name__ == "__main__":
     unittest.main()

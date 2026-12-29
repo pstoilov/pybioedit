@@ -496,6 +496,9 @@ def parse_snapgene_bytes(raw: bytes, fallback_name: str = "SnapGene_Construct") 
                     segs: list[tuple[int, int]] = []
                     color = ANNOTATION_COLOR_PALETTE[idx % len(ANNOTATION_COLOR_PALETTE)]
                     for seg_el in feat_el.findall("./Segment"):
+                        seg_type = seg_el.attrib.get("type", "").strip().lower()
+                        if seg_type == "gap":
+                            continue
                         rng = seg_el.attrib.get("range", "")
                         if "-" in rng:
                             a_s, b_s = rng.split("-", 1)

@@ -99,15 +99,40 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
         line_h = ch + 8.0
         return font, cw, ch, line_h
 
+    def _line_height(self, line_idx: int, ch: float) -> float:
+        n = len(self._seq_str)
+        start_i = line_idx * self.RESIDUES_PER_LINE
+        end_i = min(n, start_i + self.RESIDUES_PER_LINE)
+        if self.record.annotations and end_i > start_i:
+            placed = _pack_line_annotations(self.record.annotations, start_i, end_i, seq_len=n)
+            max_lane = max((p[0] for p in placed), default=-1)
+        else:
+            max_lane = -1
+        ann_block_h = (max_lane + 1) * (self.lane_h + self.lane_gap) + (2.0 if max_lane >= 0 else 0.0)
+        return ch + ann_block_h + 6.0
+
     def _sync_scrollbars(self) -> None:
-        _f, _cw, _ch, line_h = self._metrics()
+        _f, _cw, ch, _line_h = self._metrics()
         n = len(self._seq_str)
         total_lines = max(1, (n + self.RESIDUES_PER_LINE - 1) // self.RESIDUES_PER_LINE)
-        est_row_h = line_h + (self.lane_h + self.lane_gap if self.record.annotations else 0.0)
-        vis_lines = max(1, int(self.viewport().height() // max(16.0, est_row_h)))
+        avail_h = max(1.0, float(self.viewport().height()) - 12.0)
+
+        # Walk backward from the last line using exact stacked-annotation heights so
+        # scrolling to the bottom always shows the full last row and all its annotation lanes.
+        used_h = 0.0
+        bottom_vis = 0
+        first_bottom_line = total_lines - 1
+        for line_idx in range(total_lines - 1, -1, -1):
+            lh = self._line_height(line_idx, ch)
+            if bottom_vis > 0 and used_h + lh > avail_h:
+                break
+            used_h += lh
+            bottom_vis += 1
+            first_bottom_line = line_idx
+
         vbar = self.verticalScrollBar()
-        vbar.setRange(0, max(0, total_lines - vis_lines))
-        vbar.setPageStep(vis_lines)
+        vbar.setRange(0, max(0, first_bottom_line))
+        vbar.setPageStep(max(1, bottom_vis))
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -115,8 +140,8 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
 
     @staticmethod
     def _in_spans_1based(pos_1: int, spans: list[tuple[int, int]]) -> bool:
-        for s, ln in spans:
-            if s <= pos_1 <= s + ln - 1:
+        for s1, e1 in spans:
+            if s1 <= pos_1 <= e1:
                 return True
         return False
 
@@ -350,10 +375,18 @@ class _QtReadOnlySequenceSelector(QAbstractScrollArea):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         if idx is not None:
-            self._cursor_idx = idx
-            self._sel_anchor = idx
-            self._sel_range = (idx, idx)
-            self._dragging = True
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                anchor = self._sel_anchor if self._sel_anchor is not None else self._cursor_idx
+                self._sel_anchor = anchor
+                self._cursor_idx = idx
+                lo, hi = min(anchor, idx), max(anchor, idx)
+                self._sel_range = (lo, hi)
+                self._dragging = False
+            else:
+                self._cursor_idx = idx
+                self._sel_anchor = idx
+                self._sel_range = (idx, idx)
+                self._dragging = True
             self.viewport().update()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -503,7 +536,7 @@ class QtPrimer3MainTab(QWidget):
             )
             return
         s1, e1 = sel
-        span = (s1, e1 - s1 + 1)
+        span = (s1, e1)
         if span not in target_list:
             target_list.append(span)
             self._refresh_all_lists()
@@ -522,8 +555,8 @@ class QtPrimer3MainTab(QWidget):
             (self.included_lb, self._included),
         ):
             lb.clear()
-            for s, ln in lst:
-                lb.addItem(f"{s}..{s + ln - 1} ({ln} bp)")
+            for s1, e1 in lst:
+                lb.addItem(f"{s1}..{e1} ({e1 - s1 + 1} bp)")
         self.selector.set_region_overlays(self._targets, self._excluded, self._included)
 
     def reset_from_config(self, cfg: Primer3Config) -> None:

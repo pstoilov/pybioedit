@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -64,14 +65,17 @@ from ..models import (
     amplicons_to_gel_lanes,
     build_standard_genotyping_samples,
     clean_dna_sequence,
+    extract_primer_sets_from_annotations,
     extract_primers_from_annotations,
     extract_spliced_isoforms,
     get_all_ladders,
     primer_from_record,
+    reverse_complement,
     simulate_genotyping_pcr,
     simulate_nested_pcr,
     simulate_overlap_pcr,
     simulate_pcr_reaction,
+    simulate_simple_pcr,
     simulate_spliced_pcr,
 )
 from .gel_canvas import QtCustomLadderDialog, QtGelCanvas
@@ -349,6 +353,8 @@ class _QtPrimerTableWidget(QWidget):
         self,
         get_annotation_sources: Callable[[], Sequence[SequenceRecord]],
         get_open_window_records: Callable[[], Sequence[SequenceRecord]],
+        *,
+        on_import_sets_from_annotations: Callable[[], None] | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -364,24 +370,29 @@ class _QtPrimerTableWidget(QWidget):
         btn_row.setSpacing(4)
 
         btn_add = QPushButton("+ Row", self)
-        btn_add.setToolTip("Add a blank primer row")
+        btn_add.setToolTip("Add a blank primer row (sets support 2 or more primers)")
         btn_add.clicked.connect(self._add_empty_row)
         btn_row.addWidget(btn_add)
 
-        btn_ann = QPushButton("From Annotations", self)
-        btn_ann.setToolTip("Import annotated Primer features (including 5' tails) from selected template(s)")
-        btn_ann.clicked.connect(self.import_from_annotations)
-        btn_row.addWidget(btn_ann)
+        self.import_btn = QPushButton("Import", self)
+        self.import_btn.setToolTip("Import primers from annotations, open windows, or clipboard text")
+        imp_menu = QMenu(self.import_btn)
+        if on_import_sets_from_annotations is not None:
+            act_sets = imp_menu.addAction("Primer Sets from Annotations (group Primer3 sets)")
+            act_sets.triggered.connect(on_import_sets_from_annotations)
+        act_ann = imp_menu.addAction("Primers from Annotations (into current set)")
+        act_ann.triggered.connect(self.import_from_annotations)
+        act_win = imp_menu.addAction("From Open Windows...")
+        act_win.triggered.connect(self.import_from_open_windows)
+        act_paste = imp_menu.addAction("Paste FASTA / TSV / CSV...")
+        act_paste.triggered.connect(self.import_from_paste)
+        self.import_btn.setMenu(imp_menu)
+        btn_row.addWidget(self.import_btn)
 
-        btn_win = QPushButton("From Windows...", self)
-        btn_win.setToolTip("Select primer sequences from open PyBioEdit windows")
-        btn_win.clicked.connect(self.import_from_open_windows)
-        btn_row.addWidget(btn_win)
-
-        btn_paste = QPushButton("Paste...", self)
-        btn_paste.setToolTip("Bulk paste primers in FASTA, TSV/CSV, or plain line format")
-        btn_paste.clicked.connect(self.import_from_paste)
-        btn_row.addWidget(btn_paste)
+        btn_rc = QPushButton("RevComp", self)
+        btn_rc.setToolTip("Reverse-complement selected primer sequence(s)")
+        btn_rc.clicked.connect(self._revcomp_selected_rows)
+        btn_row.addWidget(btn_rc)
 
         btn_del = QPushButton("Remove", self)
         btn_del.clicked.connect(self._remove_selected_rows)
@@ -414,6 +425,23 @@ class _QtPrimerTableWidget(QWidget):
         self._updating = False
         self.table.setCurrentCell(r, 1)
         self.primers_changed.emit()
+
+    def _revcomp_selected_rows(self) -> None:
+        rows = sorted({idx.row() for idx in self.table.selectedIndexes()})
+        if not rows:
+            return
+        changed = False
+        self._updating = True
+        for r in rows:
+            seq_it = self.table.item(r, 1)
+            if seq_it is not None:
+                cleaned = clean_dna_sequence(seq_it.text())
+                if cleaned:
+                    seq_it.setText(reverse_complement(cleaned))
+                    changed = True
+        self._updating = False
+        if changed:
+            self.primers_changed.emit()
 
     def _remove_selected_rows(self) -> None:
         rows = sorted({idx.row() for idx in self.table.selectedIndexes()}, reverse=True)
@@ -509,6 +537,189 @@ class _QtPrimerTableWidget(QWidget):
             self.append_primers(dlg.primers)
 
 
+class _QtPrimerSetManagerWidget(QWidget):
+    """Compact reusable manager for 1 or more named PrimerSets, each holding 2+ primers."""
+
+    sets_changed = Signal()
+
+    def __init__(
+        self,
+        get_annotation_sources: Callable[[], Sequence[SequenceRecord]],
+        get_open_window_records: Callable[[], Sequence[SequenceRecord]],
+        *,
+        default_prefix: str = "Set",
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._get_annotation_sources = get_annotation_sources
+        self._default_prefix = default_prefix
+        self.sets: list[tuple[str, list[Primer]]] = [(f"{default_prefix} 1", [])]
+        self._active_idx: int = 0
+        self._syncing: bool = False
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+
+        top = QHBoxLayout()
+        top.setSpacing(4)
+        top.addWidget(QLabel("Set:", self))
+        self.set_combo = QComboBox(self)
+        self.set_combo.setToolTip(
+            "Select active primer set (each set runs as a separate lane; supports 2 or more primers)"
+        )
+        self.set_combo.currentIndexChanged.connect(self._on_set_selected)
+        top.addWidget(self.set_combo, stretch=1)
+
+        b_add = QPushButton("+", self)
+        b_add.setMaximumWidth(28)
+        b_add.setToolTip("Add a new primer set (separate reaction / gel lane)")
+        b_add.clicked.connect(self._add_set)
+        top.addWidget(b_add)
+
+        b_ren = QPushButton("Rename", self)
+        b_ren.setToolTip("Rename the active primer set")
+        b_ren.clicked.connect(self._rename_set)
+        top.addWidget(b_ren)
+
+        b_rm = QPushButton("-", self)
+        b_rm.setMaximumWidth(28)
+        b_rm.setToolTip("Remove the active primer set")
+        b_rm.clicked.connect(self._remove_set)
+        top.addWidget(b_rm)
+        lay.addLayout(top)
+
+        self.editor = _QtPrimerTableWidget(
+            get_annotation_sources=get_annotation_sources,
+            get_open_window_records=get_open_window_records,
+            on_import_sets_from_annotations=self.import_sets_from_annotations,
+            parent=self,
+        )
+        self.editor.primers_changed.connect(self.save_active_from_editor)
+        lay.addWidget(self.editor, stretch=1)
+
+        self.refresh_list()
+
+    def refresh_list(self) -> None:
+        if not self.sets:
+            self.sets = [(f"{self._default_prefix} 1", [])]
+        self.set_combo.blockSignals(True)
+        self.set_combo.clear()
+        for name, plist in self.sets:
+            self.set_combo.addItem(f"{name} ({len(plist)} primers)")
+        self._active_idx = max(0, min(len(self.sets) - 1, self._active_idx))
+        self.set_combo.setCurrentIndex(self._active_idx)
+        self.set_combo.blockSignals(False)
+        self.load_active_into_editor()
+
+    def _on_set_selected(self, row: int) -> None:
+        if 0 <= row < len(self.sets):
+            self._active_idx = row
+            self.load_active_into_editor()
+
+    def load_active_into_editor(self) -> None:
+        if not (0 <= self._active_idx < len(self.sets)):
+            return
+        self._syncing = True
+        _, plist = self.sets[self._active_idx]
+        self.editor.set_primers(plist)
+        self._syncing = False
+
+    def save_active_from_editor(self) -> None:
+        if self._syncing or not (0 <= self._active_idx < len(self.sets)):
+            return
+        name, _ = self.sets[self._active_idx]
+        plist = self.editor.primers()
+        self.sets[self._active_idx] = (name, plist)
+        if 0 <= self._active_idx < self.set_combo.count():
+            self.set_combo.setItemText(self._active_idx, f"{name} ({len(plist)} primers)")
+        self.sets_changed.emit()
+
+    def set_primer_sets(
+        self,
+        new_sets: Sequence[PrimerSet] | Sequence[tuple[str, Sequence[Primer]]],
+    ) -> None:
+        converted: list[tuple[str, list[Primer]]] = []
+        for item in new_sets:
+            if isinstance(item, PrimerSet):
+                converted.append((item.name, list(item.primers)))
+            else:
+                name, plist = item
+                converted.append((str(name), list(plist)))
+        self.sets = converted or [(f"{self._default_prefix} 1", [])]
+        self._active_idx = 0
+        self.refresh_list()
+        self.sets_changed.emit()
+
+    def primer_sets(self) -> list[PrimerSet]:
+        return [PrimerSet(name, tuple(plist)) for name, plist in self.sets if plist]
+
+    def _add_set(self) -> None:
+        default_name = f"{self._default_prefix} {len(self.sets) + 1}"
+        name, ok = QInputDialog.getText(
+            self, "Add Primer Set", "Primer set name:", text=default_name
+        )
+        if not ok or not name.strip():
+            return
+        self.sets.append((name.strip(), []))
+        self._active_idx = len(self.sets) - 1
+        self.refresh_list()
+        self.sets_changed.emit()
+
+    def _rename_set(self) -> None:
+        if not (0 <= self._active_idx < len(self.sets)):
+            return
+        cur_name, plist = self.sets[self._active_idx]
+        name, ok = QInputDialog.getText(self, "Rename Primer Set", "New name:", text=cur_name)
+        if ok and name.strip():
+            self.sets[self._active_idx] = (name.strip(), plist)
+            self.refresh_list()
+            self.sets_changed.emit()
+
+    def _remove_set(self) -> None:
+        if len(self.sets) <= 1:
+            QMessageBox.information(self, "Cannot Remove", "At least one primer set is required.")
+            return
+        if 0 <= self._active_idx < len(self.sets):
+            self.sets.pop(self._active_idx)
+            self._active_idx = max(0, self._active_idx - 1)
+            self.refresh_list()
+            self.sets_changed.emit()
+
+    def import_sets_from_annotations(self) -> None:
+        sources = list(self._get_annotation_sources())
+        found_sets: list[PrimerSet] = []
+        for rec in sources:
+            found_sets.extend(
+                extract_primer_sets_from_annotations(
+                    rec, default_set_name=f"{self._default_prefix} 1"
+                )
+            )
+        if not found_sets:
+            QMessageBox.information(
+                self,
+                "No Primer Annotations",
+                "No features with category 'Primer' or 'Primer site' were found on the selected template(s).",
+            )
+            return
+        # Replace default empty placeholder set if nothing was defined yet
+        if len(self.sets) == 1 and not self.sets[0][1]:
+            self.set_primer_sets(found_sets)
+            return
+        existing_names = {n for n, _ in self.sets}
+        for ps in found_sets:
+            nm = ps.name
+            idx = 2
+            while nm in existing_names:
+                nm = f"{ps.name} ({idx})"
+                idx += 1
+            existing_names.add(nm)
+            self.sets.append((nm, list(ps.primers)))
+        self._active_idx = len(self.sets) - 1
+        self.refresh_list()
+        self.sets_changed.emit()
+
+
 class QtVirtualPcrWindow(QMainWindow):
     """Unified Virtual PCR & Gel Electrophoresis Simulator window (Plan 001)."""
 
@@ -543,25 +754,25 @@ class QtVirtualPcrWindow(QMainWindow):
         self._table_amplicons: list[tuple[str, str, PcrAmplicon]] = []
         self._last_overlap_fused: list[SequenceRecord] = []
 
-        # Genotyping three-list state (D3)
+        # Genotyping sample state (D3)
         self._geno_samples: list[GenotypingSample] = []
-        self._geno_primer_sets: list[tuple[str, list[Primer]]] = [("Assay 1", [])]
-        self._geno_active_pset_idx: int = 0
-        self._syncing_geno_pset: bool = False
 
         self._build_toolbar()
         self._build_ui()
         self._populate_template_widgets()
 
-        # Pre-seed Simple mode primers from initial template annotations if available
+        # Pre-seed primer sets from initial template annotations if available
         if self.template_pool:
             init_rec = self.template_pool[self._initial_idx]
-            ann_primers = extract_primers_from_annotations(init_rec)
-            if ann_primers:
-                self.simple_primers.set_primers(ann_primers)
-                self.spliced_primers.set_primers(ann_primers)
-                self._geno_primer_sets[0] = ("Assay 1", list(ann_primers))
-                self._load_active_geno_pset_into_editor()
+            ann_sets = extract_primer_sets_from_annotations(init_rec, default_set_name="Set 1")
+            if ann_sets:
+                self.simple_primer_sets.set_primer_sets(ann_sets)
+                self.spliced_primer_sets.set_primer_sets(ann_sets)
+                geno_seed = [
+                    (f"Assay {i}" if ps.name == f"Set {i}" else ps.name, list(ps.primers))
+                    for i, ps in enumerate(ann_sets, start=1)
+                ]
+                self.geno_primer_sets.set_primer_sets(geno_seed)
             if len(self.template_pool) >= 2:
                 self._geno_samples = build_standard_genotyping_samples(
                     [r.name for r in self.template_pool[:3]], include_ntc=True
@@ -666,59 +877,39 @@ class QtVirtualPcrWindow(QMainWindow):
         main_split = QSplitter(Qt.Orientation.Horizontal, central)
         root.addWidget(main_split, stretch=1)
 
-        # ---- Left panel: Mode-specific stack + shared binding params ----
+        # ---- Left panel: Compact 2-tab Setup / Parameters + Run button ----
         left_widget = QWidget(main_split)
-        left_widget.setMinimumWidth(400)
+        left_widget.setMinimumWidth(340)
         left_lay = QVBoxLayout(left_widget)
         left_lay.setContentsMargins(0, 0, 4, 0)
         left_lay.setSpacing(6)
 
-        self.mode_stack = QStackedWidget(left_widget)
+        self.left_tabs = QTabWidget(left_widget)
+
+        # Tab 1: Setup (mode-specific Templates & Primer Sets)
+        setup_tab = QWidget(self.left_tabs)
+        setup_lay = QVBoxLayout(setup_tab)
+        setup_lay.setContentsMargins(4, 4, 4, 4)
+        setup_lay.setSpacing(4)
+        self.mode_stack = QStackedWidget(setup_tab)
         self.mode_stack.addWidget(self._build_simple_page())
         self.mode_stack.addWidget(self._build_nested_page())
         self.mode_stack.addWidget(self._build_genotyping_page())
         self.mode_stack.addWidget(self._build_overlap_page())
         self.mode_stack.addWidget(self._build_spliced_page())
-        left_lay.addWidget(self.mode_stack, stretch=1)
+        setup_lay.addWidget(self.mode_stack, stretch=1)
+        self.left_tabs.addTab(setup_tab, "Setup")
 
-        # Shared binding & resolution parameters
-        params_box = QGroupBox("Binding & Gel Parameters", left_widget)
-        pgrid = QGridLayout(params_box)
-        pgrid.setContentsMargins(8, 6, 8, 6)
-        pgrid.setHorizontalSpacing(8)
-        pgrid.setVerticalSpacing(4)
+        # Tab 2: Parameters (shared binding specificity & gel resolution)
+        params_tab = self._build_parameters_tab()
+        self.left_tabs.addTab(params_tab, "Parameters")
 
-        pgrid.addWidget(QLabel("Min 3' match:", params_box), 0, 0)
-        self.min_3prime_sb = QSpinBox(params_box)
-        self.min_3prime_sb.setRange(6, 30)
-        self.min_3prime_sb.setValue(12)
-        self.min_3prime_sb.setSuffix(" bp")
-        pgrid.addWidget(self.min_3prime_sb, 0, 1)
+        left_lay.addWidget(self.left_tabs, stretch=1)
 
-        pgrid.addWidget(QLabel("Max mismatches:", params_box), 0, 2)
-        self.max_mm_sb = QSpinBox(params_box)
-        self.max_mm_sb.setRange(0, 6)
-        self.max_mm_sb.setValue(2)
-        pgrid.addWidget(self.max_mm_sb, 0, 3)
-
-        pgrid.addWidget(QLabel("Max product:", params_box), 1, 0)
-        self.max_amp_sb = QSpinBox(params_box)
-        self.max_amp_sb.setRange(100, 50000)
-        self.max_amp_sb.setSingleStep(500)
-        self.max_amp_sb.setValue(15000)
-        self.max_amp_sb.setSuffix(" bp")
-        pgrid.addWidget(self.max_amp_sb, 1, 1)
-
-        pgrid.addWidget(QLabel("Co-migration tol:", params_box), 1, 2)
-        self.comig_tol_sb = QDoubleSpinBox(params_box)
-        self.comig_tol_sb.setRange(0.0, 20.0)
-        self.comig_tol_sb.setSingleStep(0.5)
-        self.comig_tol_sb.setDecimals(1)
-        self.comig_tol_sb.setValue(5.0)
-        self.comig_tol_sb.setSuffix("%")
-        pgrid.addWidget(self.comig_tol_sb, 1, 3)
-
-        left_lay.addWidget(params_box)
+        self.param_summary_lbl = QLabel("", left_widget)
+        self.param_summary_lbl.setStyleSheet("color: gray; font-size: 11px;")
+        self._update_param_summary()
+        left_lay.addWidget(self.param_summary_lbl)
 
         run_btn = QPushButton("Run Virtual PCR", left_widget)
         run_btn.setStyleSheet("font-weight: bold; padding: 6px;")
@@ -773,7 +964,84 @@ class QtVirtualPcrWindow(QMainWindow):
         right_split.setSizes([440, 260])
 
         main_split.addWidget(right_split)
-        main_split.setSizes([460, 760])
+        main_split.setSizes([390, 830])
+
+    def _build_parameters_tab(self) -> QWidget:
+        tab = QWidget(self)
+        lay = QVBoxLayout(tab)
+        lay.setContentsMargins(6, 8, 6, 6)
+        lay.setSpacing(10)
+
+        bind_box = QGroupBox("Primer Binding & Amplification", tab)
+        bform = QFormLayout(bind_box)
+        bform.setSpacing(8)
+
+        self.min_3prime_sb = QSpinBox(bind_box)
+        self.min_3prime_sb.setRange(6, 30)
+        self.min_3prime_sb.setValue(12)
+        self.min_3prime_sb.setSuffix(" bp")
+        self.min_3prime_sb.setToolTip("Exact 3'-end anchor length required for primer binding.")
+        self.min_3prime_sb.valueChanged.connect(lambda _v: self._update_param_summary())
+        bform.addRow("Min 3' anchor match:", self.min_3prime_sb)
+
+        self.max_mm_sb = QSpinBox(bind_box)
+        self.max_mm_sb.setRange(0, 6)
+        self.max_mm_sb.setValue(2)
+        self.max_mm_sb.setToolTip("Maximum total mismatches allowed in the bound primer region.")
+        self.max_mm_sb.valueChanged.connect(lambda _v: self._update_param_summary())
+        bform.addRow("Max mismatches:", self.max_mm_sb)
+
+        self.max_amp_sb = QSpinBox(bind_box)
+        self.max_amp_sb.setRange(100, 50000)
+        self.max_amp_sb.setSingleStep(500)
+        self.max_amp_sb.setValue(15000)
+        self.max_amp_sb.setSuffix(" bp")
+        self.max_amp_sb.setToolTip("Upper size limit for predicted PCR products.")
+        self.max_amp_sb.valueChanged.connect(lambda _v: self._update_param_summary())
+        bform.addRow("Max product length:", self.max_amp_sb)
+        lay.addWidget(bind_box)
+
+        gel_box = QGroupBox("Gel Co-Migration Grouping", tab)
+        gform = QFormLayout(gel_box)
+        gform.setSpacing(8)
+
+        self.comig_tol_sb = QDoubleSpinBox(gel_box)
+        self.comig_tol_sb.setRange(0.0, 20.0)
+        self.comig_tol_sb.setSingleStep(0.5)
+        self.comig_tol_sb.setDecimals(1)
+        self.comig_tol_sb.setValue(5.0)
+        self.comig_tol_sb.setSuffix("%")
+        self.comig_tol_sb.setToolTip(
+            "Relative size tolerance within which distinct amplicons in a lane are flagged as co-migrating."
+        )
+        self.comig_tol_sb.valueChanged.connect(lambda _v: self._update_param_summary())
+        gform.addRow("Co-migration tolerance:", self.comig_tol_sb)
+        lay.addWidget(gel_box)
+
+        reset_row = QHBoxLayout()
+        reset_btn = QPushButton("Reset Defaults", tab)
+        reset_btn.clicked.connect(self._reset_default_parameters)
+        reset_row.addWidget(reset_btn)
+        reset_row.addStretch(1)
+        lay.addLayout(reset_row)
+        lay.addStretch(1)
+        return tab
+
+    def _reset_default_parameters(self) -> None:
+        self.min_3prime_sb.setValue(12)
+        self.max_mm_sb.setValue(2)
+        self.max_amp_sb.setValue(15000)
+        self.comig_tol_sb.setValue(5.0)
+        self._update_param_summary()
+
+    def _update_param_summary(self) -> None:
+        if hasattr(self, "param_summary_lbl"):
+            self.param_summary_lbl.setText(
+                f"Params: 3'≥{self.min_3prime_sb.value()} bp · "
+                f"≤{self.max_mm_sb.value()} mm · "
+                f"max {self.max_amp_sb.value():,} bp · "
+                f"co-mig {self.comig_tol_sb.value():.1f}%"
+            )
 
     def _make_template_io_row(self, parent: QWidget) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -796,17 +1064,28 @@ class QtVirtualPcrWindow(QMainWindow):
         tlay = QVBoxLayout(tpl_box)
         self.simple_tpl_cb = QComboBox(tpl_box)
         tlay.addWidget(self.simple_tpl_cb)
-        tlay.addLayout(self._make_template_io_row(tpl_box))
+        io_row = self._make_template_io_row(tpl_box)
+        self.simple_split_pairs_chk = QCheckBox("Separate lane per primer pair", tpl_box)
+        self.simple_split_pairs_chk.setToolTip(
+            "When checked, products of distinct (forward, reverse) primer pairs within a set "
+            "are placed in separate gel lanes. Leave unchecked to show all bands from a "
+            "multi-primer (3+) reaction together in its set lane."
+        )
+        self.simple_split_pairs_chk.setChecked(False)
+        io_row.addWidget(self.simple_split_pairs_chk)
+        tlay.addLayout(io_row)
         lay.addWidget(tpl_box)
 
-        pbox = QGroupBox("Primers", page)
+        pbox = QGroupBox("Primer Sets (Each Set = Separate Lane; 2+ Primers per Set)", page)
         play = QVBoxLayout(pbox)
-        self.simple_primers = _QtPrimerTableWidget(
+        self.simple_primer_sets = _QtPrimerSetManagerWidget(
             get_annotation_sources=self._simple_annotation_sources,
             get_open_window_records=self._all_open_records,
+            default_prefix="Set",
             parent=pbox,
         )
-        play.addWidget(self.simple_primers)
+        self.simple_primers = self.simple_primer_sets.editor
+        play.addWidget(self.simple_primer_sets)
         lay.addWidget(pbox, stretch=1)
         return page
 
@@ -894,56 +1173,38 @@ class QtVirtualPcrWindow(QMainWindow):
         t2_lay.addLayout(s_btns)
         self.geno_tabs.addTab(t2, "2. Samples")
 
-        # Tab 3: Primer Sets (one gel group per Primer Set x Sample)
+        # Tab 3: Primer Sets (one gel group per Primer Set x Sample; 2+ primers per set)
         t3 = QWidget(self.geno_tabs)
         t3_lay = QVBoxLayout(t3)
-
-        pset_top = QHBoxLayout()
-        self.geno_pset_list = QListWidget(t3)
-        self.geno_pset_list.setMaximumHeight(95)
-        self.geno_pset_list.currentRowChanged.connect(self._on_geno_pset_selected)
-        pset_top.addWidget(self.geno_pset_list, stretch=1)
-
-        pset_btns = QVBoxLayout()
-        b_add_ps = QPushButton("+ Add Set", t3)
-        b_add_ps.clicked.connect(self._geno_add_primer_set)
-        b_ren_ps = QPushButton("Rename...", t3)
-        b_ren_ps.clicked.connect(self._geno_rename_primer_set)
-        b_rm_ps = QPushButton("Remove", t3)
-        b_rm_ps.clicked.connect(self._geno_remove_primer_set)
-        pset_btns.addWidget(b_add_ps)
-        pset_btns.addWidget(b_ren_ps)
-        pset_btns.addWidget(b_rm_ps)
-        pset_btns.addStretch(1)
-        pset_top.addLayout(pset_btns)
-        t3_lay.addLayout(pset_top)
-
-        self.geno_pset_editor = _QtPrimerTableWidget(
+        self.geno_primer_sets = _QtPrimerSetManagerWidget(
             get_annotation_sources=self._geno_checked_templates,
             get_open_window_records=self._all_open_records,
+            default_prefix="Assay",
             parent=t3,
         )
-        self.geno_pset_editor.primers_changed.connect(self._save_active_geno_pset_from_editor)
-        t3_lay.addWidget(self.geno_pset_editor, stretch=1)
+        self.geno_pset_combo = self.geno_primer_sets.set_combo
+        self.geno_pset_editor = self.geno_primer_sets.editor
+        t3_lay.addWidget(self.geno_primer_sets, stretch=1)
         self.geno_tabs.addTab(t3, "3. Primer Sets")
 
         lay.addWidget(self.geno_tabs, stretch=1)
-        self._refresh_geno_pset_list()
         return page
 
     def _build_overlap_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setContentsMargins(0, 0, 0, 0)
 
-        tpl_box = QGroupBox("Overlapping Fragments (Ordered 5' -> 3')", page)
+        split = QSplitter(Qt.Orientation.Vertical, page)
+        lay.addWidget(split, stretch=1)
+
+        tpl_box = QGroupBox("Overlapping Fragments (Ordered 5' -> 3')", split)
         tlay = QVBoxLayout(tpl_box)
         self.overlap_list = QListWidget(tpl_box)
-        self.overlap_list.setMaximumHeight(125)
-        tlay.addWidget(self.overlap_list)
+        tlay.addWidget(self.overlap_list, stretch=1)
 
         ov_btns = QHBoxLayout()
-        b_add = QPushButton("+ Add from Pool...", tpl_box)
+        b_add = QPushButton("+ Add...", tpl_box)
         b_add.clicked.connect(self._overlap_add_templates)
         b_up = QPushButton("Up", tpl_box)
         b_up.clicked.connect(lambda: self._overlap_move(-1))
@@ -965,16 +1226,16 @@ class QtVirtualPcrWindow(QMainWindow):
         self.min_overlap_sb.setValue(15)
         self.min_overlap_sb.setSuffix(" bp")
         ov_opt.addWidget(self.min_overlap_sb)
-        self.open_fused_btn = QPushButton("Open Fused Intermediate", tpl_box)
+        self.open_fused_btn = QPushButton("Open Fused...", tpl_box)
         self.open_fused_btn.setEnabled(False)
         self.open_fused_btn.clicked.connect(self.open_fused_intermediate)
         ov_opt.addWidget(self.open_fused_btn)
         ov_opt.addStretch(1)
         tlay.addLayout(ov_opt)
         tlay.addLayout(self._make_template_io_row(tpl_box))
-        lay.addWidget(tpl_box)
+        split.addWidget(tpl_box)
 
-        pbox = QGroupBox("Flanking Primers", page)
+        pbox = QGroupBox("Flanking Primers", split)
         play = QVBoxLayout(pbox)
         self.overlap_primers = _QtPrimerTableWidget(
             get_annotation_sources=self._overlap_selected_templates,
@@ -982,43 +1243,70 @@ class QtVirtualPcrWindow(QMainWindow):
             parent=pbox,
         )
         play.addWidget(self.overlap_primers)
-        lay.addWidget(pbox, stretch=1)
+        split.addWidget(pbox)
+        split.setSizes([240, 260])
         return page
 
     def _build_spliced_page(self) -> QWidget:
         page = QWidget(self)
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setContentsMargins(0, 0, 0, 0)
 
-        g_box = QGroupBox("Genomic DNA (Case A: Multi-Segment mRNA/CDS) & cDNA Collection", page)
+        split = QSplitter(Qt.Orientation.Vertical, page)
+        lay.addWidget(split, stretch=1)
+
+        g_box = QGroupBox("Genomic DNA (Spliced per CDS / mRNA) & cDNA", split)
         glay = QVBoxLayout(g_box)
+        glay.setSpacing(4)
 
         grow = QHBoxLayout()
-        grow.addWidget(QLabel("Genomic DNA:", g_box))
+        grow.addWidget(QLabel("gDNA:", g_box))
         self.spliced_gdna_cb = QComboBox(g_box)
         self.spliced_gdna_cb.currentIndexChanged.connect(self._update_spliced_isoform_summary)
         grow.addWidget(self.spliced_gdna_cb, stretch=1)
         glay.addLayout(grow)
 
+        iso_row = QHBoxLayout()
         self.spliced_iso_lbl = QLabel("No genomic DNA selected.", g_box)
-        glay.addWidget(self.spliced_iso_lbl)
+        self.spliced_iso_lbl.setWordWrap(True)
+        iso_row.addWidget(self.spliced_iso_lbl, stretch=1)
+        self.open_spliced_isoforms_btn = QPushButton("Open Spliced...", g_box)
+        self.open_spliced_isoforms_btn.setToolTip(
+            "Open the intron-spliced isoform sequences extracted from CDS/mRNA annotations in PyBioEdit"
+        )
+        self.open_spliced_isoforms_btn.setEnabled(False)
+        self.open_spliced_isoforms_btn.clicked.connect(self.open_spliced_isoforms)
+        iso_row.addWidget(self.open_spliced_isoforms_btn)
+        glay.addLayout(iso_row)
 
-        glay.addWidget(QLabel("Additional / Direct cDNA Sequences (optional):", g_box))
+        opt_row = QHBoxLayout()
+        self.spliced_include_gdna_chk = QCheckBox("Include gDNA lane", g_box)
+        self.spliced_include_gdna_chk.setChecked(True)
+        opt_row.addWidget(self.spliced_include_gdna_chk)
+        self.spliced_sep_isoforms_chk = QCheckBox("Separate lane per isoform", g_box)
+        self.spliced_sep_isoforms_chk.setChecked(False)
+        opt_row.addWidget(self.spliced_sep_isoforms_chk)
+        opt_row.addStretch(1)
+        glay.addLayout(opt_row)
+
+        glay.addWidget(QLabel("Additional / Direct cDNA (optional):", g_box))
         self.spliced_cdna_list = QListWidget(g_box)
-        self.spliced_cdna_list.setMaximumHeight(95)
-        glay.addWidget(self.spliced_cdna_list)
+        glay.addWidget(self.spliced_cdna_list, stretch=1)
         glay.addLayout(self._make_template_io_row(g_box))
-        lay.addWidget(g_box)
+        split.addWidget(g_box)
 
-        pbox = QGroupBox("Exon-Spanning Primers", page)
+        pbox = QGroupBox("Exon-Spanning Primer Sets (2+ Primers/Set)", split)
         play = QVBoxLayout(pbox)
-        self.spliced_primers = _QtPrimerTableWidget(
+        self.spliced_primer_sets = _QtPrimerSetManagerWidget(
             get_annotation_sources=self._spliced_annotation_sources,
             get_open_window_records=self._all_open_records,
+            default_prefix="Set",
             parent=pbox,
         )
-        play.addWidget(self.spliced_primers)
-        lay.addWidget(pbox, stretch=1)
+        self.spliced_primers = self.spliced_primer_sets.editor
+        play.addWidget(self.spliced_primer_sets)
+        split.addWidget(pbox)
+        split.setSizes([250, 260])
         return page
 
     # ------------------------------------------------------------------
@@ -1239,66 +1527,16 @@ class QtVirtualPcrWindow(QMainWindow):
                 self._geno_samples.pop(r)
         self._refresh_geno_samples_table()
 
+    @property
+    def _geno_primer_sets(self) -> list[tuple[str, list[Primer]]]:
+        return self.geno_primer_sets.sets
+
+    @_geno_primer_sets.setter
+    def _geno_primer_sets(self, value: list[tuple[str, list[Primer]]]) -> None:
+        self.geno_primer_sets.sets = list(value)
+
     def _refresh_geno_pset_list(self) -> None:
-        self.geno_pset_list.blockSignals(True)
-        self.geno_pset_list.clear()
-        for name, plist in self._geno_primer_sets:
-            self.geno_pset_list.addItem(f"{name} ({len(plist)} primers)")
-        self._geno_active_pset_idx = max(0, min(len(self._geno_primer_sets) - 1, self._geno_active_pset_idx))
-        if self._geno_primer_sets:
-            self.geno_pset_list.setCurrentRow(self._geno_active_pset_idx)
-        self.geno_pset_list.blockSignals(False)
-        self._load_active_geno_pset_into_editor()
-
-    def _on_geno_pset_selected(self, row: int) -> None:
-        if 0 <= row < len(self._geno_primer_sets):
-            self._geno_active_pset_idx = row
-            self._load_active_geno_pset_into_editor()
-
-    def _load_active_geno_pset_into_editor(self) -> None:
-        if not (0 <= self._geno_active_pset_idx < len(self._geno_primer_sets)):
-            return
-        self._syncing_geno_pset = True
-        _, plist = self._geno_primer_sets[self._geno_active_pset_idx]
-        self.geno_pset_editor.set_primers(plist)
-        self._syncing_geno_pset = False
-
-    def _save_active_geno_pset_from_editor(self) -> None:
-        if self._syncing_geno_pset or not (0 <= self._geno_active_pset_idx < len(self._geno_primer_sets)):
-            return
-        name, _ = self._geno_primer_sets[self._geno_active_pset_idx]
-        plist = self.geno_pset_editor.primers()
-        self._geno_primer_sets[self._geno_active_pset_idx] = (name, plist)
-        it = self.geno_pset_list.item(self._geno_active_pset_idx)
-        if it is not None:
-            it.setText(f"{name} ({len(plist)} primers)")
-
-    def _geno_add_primer_set(self) -> None:
-        default_name = f"Assay {len(self._geno_primer_sets) + 1}"
-        name, ok = QInputDialog.getText(self, "Add Primer Set", "Primer set / assay name:", text=default_name)
-        if not ok or not name.strip():
-            return
-        self._geno_primer_sets.append((name.strip(), []))
-        self._geno_active_pset_idx = len(self._geno_primer_sets) - 1
-        self._refresh_geno_pset_list()
-
-    def _geno_rename_primer_set(self) -> None:
-        if not (0 <= self._geno_active_pset_idx < len(self._geno_primer_sets)):
-            return
-        cur_name, plist = self._geno_primer_sets[self._geno_active_pset_idx]
-        name, ok = QInputDialog.getText(self, "Rename Primer Set", "New name:", text=cur_name)
-        if ok and name.strip():
-            self._geno_primer_sets[self._geno_active_pset_idx] = (name.strip(), plist)
-            self._refresh_geno_pset_list()
-
-    def _geno_remove_primer_set(self) -> None:
-        if len(self._geno_primer_sets) <= 1:
-            QMessageBox.information(self, "Cannot Remove", "At least one primer set is required.")
-            return
-        if 0 <= self._geno_active_pset_idx < len(self._geno_primer_sets):
-            self._geno_primer_sets.pop(self._geno_active_pset_idx)
-            self._geno_active_pset_idx = max(0, self._geno_active_pset_idx - 1)
-            self._refresh_geno_pset_list()
+        self.geno_primer_sets.refresh_list()
 
     def _overlap_selected_templates(self) -> list[SequenceRecord]:
         out: list[SequenceRecord] = []
@@ -1368,14 +1606,16 @@ class QtVirtualPcrWindow(QMainWindow):
         g = self._spliced_genomic_record()
         if g is None:
             self.spliced_iso_lbl.setText("Genomic DNA skipped; using checked cDNA collection only.")
+            self.open_spliced_isoforms_btn.setEnabled(False)
             return
         isos = extract_spliced_isoforms(g)
+        self.open_spliced_isoforms_btn.setEnabled(bool(isos))
         if isos:
-            names = ", ".join(r.name for r in isos[:4])
-            extra = f" (+{len(isos) - 4} more)" if len(isos) > 4 else ""
-            self.spliced_iso_lbl.setText(f"Detected {len(isos)} transcript isoform(s): {names}{extra}")
+            names = ", ".join(f"{r.name} ({r.ungapped_length} bp)" for r in isos[:3])
+            extra = f" (+{len(isos) - 3} more)" if len(isos) > 3 else ""
+            self.spliced_iso_lbl.setText(f"Spliced {len(isos)} CDS/mRNA isoform(s): {names}{extra}")
         else:
-            self.spliced_iso_lbl.setText("No multi-segment mRNA/transcript/CDS features detected on gDNA.")
+            self.spliced_iso_lbl.setText("No CDS, mRNA, transcript, or multi-exon features detected on gDNA.")
 
     # ------------------------------------------------------------------
     # Simulation Execution & Results Display
@@ -1412,13 +1652,17 @@ class QtVirtualPcrWindow(QMainWindow):
 
         if mode == "simple":
             srcs = self._simple_annotation_sources()
-            primers = self.simple_primers.primers()
-            if srcs and primers:
+            psets = self.simple_primer_sets.primer_sets()
+            if srcs and psets:
                 tpl = srcs[0]
-                amps = simulate_pcr_reaction([tpl], PrimerSet("Simple", tuple(primers)), **opts)
-                lane_specs.append((tpl.name, "", amps))
+                lane_specs = simulate_simple_pcr(
+                    tpl,
+                    psets,
+                    split_pairs=bool(self.simple_split_pairs_chk.isChecked()),
+                    **opts,
+                )
             else:
-                status_note = "Select a template and add >=2 primers to run Simple PCR."
+                status_note = "Select a template and add >=2 primers to at least one primer set."
 
         elif mode == "nested":
             srcs = self._nested_annotation_sources()
@@ -1441,11 +1685,7 @@ class QtVirtualPcrWindow(QMainWindow):
         elif mode == "genotyping":
             tpl_list = self._geno_checked_templates()
             tpl_map = {r.name: r for r in tpl_list}
-            psets = [
-                PrimerSet(name, tuple(plist))
-                for name, plist in self._geno_primer_sets
-                if plist
-            ]
+            psets = self.geno_primer_sets.primer_sets()
             if tpl_map and self._geno_samples and psets:
                 lane_specs = simulate_genotyping_pcr(tpl_map, self._geno_samples, psets, **opts)
             else:
@@ -1475,16 +1715,23 @@ class QtVirtualPcrWindow(QMainWindow):
         elif mode == "spliced":
             g_rec = self._spliced_genomic_record()
             cdna = self._spliced_cdna_records()
-            primers = self.spliced_primers.primers()
-            if (g_rec is not None or cdna) and primers:
-                res = simulate_spliced_pcr(
-                    PrimerSet("Spliced", tuple(primers)),
-                    genomic_record=g_rec,
-                    cdna_records=cdna,
-                    **opts,
-                )
-                for lane_name, amps in res.items():
-                    lane_specs.append((lane_name, "", amps))
+            psets = self.spliced_primer_sets.primer_sets()
+            if (g_rec is not None or cdna) and psets:
+                multi_psets = len(psets) > 1
+                sep_iso = bool(self.spliced_sep_isoforms_chk.isChecked())
+                inc_gdna = bool(self.spliced_include_gdna_chk.isChecked())
+                for pset in psets:
+                    res = simulate_spliced_pcr(
+                        pset,
+                        genomic_record=g_rec,
+                        cdna_records=cdna,
+                        separate_isoform_lanes=sep_iso,
+                        include_gdna=inc_gdna,
+                        **opts,
+                    )
+                    grp = pset.name if multi_psets else ""
+                    for lane_name, amps in res.items():
+                        lane_specs.append((lane_name, grp, amps))
             else:
                 status_note = "Select genomic DNA and/or cDNA records and add primers."
 
@@ -1609,6 +1856,23 @@ class QtVirtualPcrWindow(QMainWindow):
         if self._on_open_records is not None:
             self._on_open_records(recs, recs[0].name)
             self.statusBar().showMessage(f"Opened fused intermediate '{recs[0].name}' in PyBioEdit.", 4000)
+
+    def open_spliced_isoforms(self) -> None:
+        g_rec = self._spliced_genomic_record()
+        if g_rec is None:
+            return
+        isos = extract_spliced_isoforms(g_rec)
+        if not isos:
+            QMessageBox.information(
+                self,
+                "No Spliced Isoforms",
+                "No CDS, mRNA, transcript, or multi-exon features were found on the selected genomic template.",
+            )
+            return
+        title = f"{g_rec.name} — Spliced Isoforms ({len(isos)})"
+        if self._on_open_records is not None:
+            self._on_open_records(isos, title)
+            self.statusBar().showMessage(f"Opened {len(isos)} spliced isoform(s) in PyBioEdit.", 4000)
 
     def copy_selected_fasta(self) -> None:
         recs = self._selected_amplicon_records()

@@ -12,6 +12,8 @@ _GB_KEY_TO_CATEGORY: dict[str, str] = {
     "promoter": "Promoter",
     "orf": "ORF",
     "cds": "CDS",
+    "mrna": "mRNA",
+    "transcript": "transcript",
     "exon": "Exon",
     "intron": "Intron",
     "polya_signal": "Poly-adenylation sequence",
@@ -30,6 +32,8 @@ _CATEGORY_TO_GB_KEY: dict[str, str] = {
     "promoter": "promoter",
     "orf": "CDS",
     "cds": "CDS",
+    "mrna": "mRNA",
+    "transcript": "transcript",
     "exon": "exon",
     "intron": "intron",
     "poly-adenylation sequence": "polyA_signal",
@@ -54,9 +58,9 @@ _CATEGORY_TO_GB_KEY: dict[str, str] = {
 def _parse_genbank_location(loc_str: str) -> tuple[str | None, list[tuple[int, int]]]:
     """Parse a GenBank location descriptor into (strand, [(start, end), ...])."""
     cleaned = re.sub(r"\s+", "", loc_str)
-    strand: str | None = "-" if "complement(" in cleaned else "+"
+    strand: str | None = "-" if "complement(" in cleaned.lower() else "+"
 
-    stripped = re.sub(r"(?:complement|join|order|bond)\(|[()<>]", "", cleaned)
+    stripped = re.sub(r"(?:complement|join|order|bond)\(|[()<>]", "", cleaned, flags=re.IGNORECASE)
     segments: list[tuple[int, int]] = []
     for token in stripped.split(","):
         token = token.strip()
@@ -250,6 +254,7 @@ def _parse_genbank_features(
                 name=name,
                 strand=strand,
                 segments=segments,
+                qualifiers=qualifiers,
             )
         )
 

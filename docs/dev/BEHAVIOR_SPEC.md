@@ -8,7 +8,7 @@ This document defines the **current and expected behaviors**, invariants, and ed
 
 * **Expected Behavior:**
   * Supports **Edit** mode (type/insert residues & gaps) and **Slide** mode (drag sequences across gaps), with row locking preventing accidental edits on locked rows.
-  * **Selection:** Click selects a row; `Ctrl+Click` toggles rows; `Shift+Click` selects a contiguous row range anchored to the last clicked row.
+  * **Selection:** Click selects a row in the name gutter; `Ctrl+Click` toggles rows; `Shift+Click` in the name gutter selects a contiguous row range. On the sequence grid, clicking sets `(row, col)` anchor and `Shift+Click` selects the rectangular block `(r0, r1, c0, c1)` between anchor and clicked cell: gaps inside `[c0, c1]` are selected, while shorter sequences with no bases/characters in `[c0, c1]` (`len(rec.seq) <= c0`) are neither highlighted, added to `selected_rows`, nor copied/exported.
   * **Shading Modes:** `Color` (residue chemistry/ABI), `Identity` (binned gradient against reference/consensus), `Conservation` (Livingstone & Barton AMAS physicochemical conservation), and `Dots` (dots for matches to reference).
   * **Auto-Detect Sequence Type & Toolbar Color Scheme:** Opening or importing sequences automatically infers `DNA` vs `AA` via `infer_sequence_type()`, updates the toolbar type selector, and populates the toolbar **Color Scheme** pulldown with the matching nucleotide or amino acid schemes.
   * **AA Color Schemes:** Includes ClustalX/Chemical, Dark Mode ClustalX, Zappo, and Taylor.
@@ -33,10 +33,15 @@ This document defines the **current and expected behaviors**, invariants, and ed
   * Automatically adapts between circular and linear layout based on `SequenceRecord.topology`; exports vector SVG/PDF/PNG.
 * **Restriction Digest & Virtual Gel (`ui_qt/digest_window.py`, `digest_compare_window.py`, `gel_canvas.py`, `models/restriction.py`, `models/gel.py`):**
   * Supports circular wrap-around cuts, custom enzyme sets, cross-construct digest comparison, DNA ladders, and Southern blot probe overlays.
+* **Virtual PCR & Spliced Transcript Simulation (`models/pcr.py`, `models/splicing.py`, `ui_qt/pcr_window.py`):**
+  * Pure-Python engines (zero Qt imports per ADR-001) supporting five modes in `QtVirtualPcrWindow` (**Tools -> Virtual PCR...**, `tool.virtual_pcr`, plus Sequence Editor and Plasmid Map entry points): **Simple PCR**, **Nested PCR**, **Genotyping (`Sample × Primer Set` with presets & NTC)**, **Overlap Extension (SOE) PCR**, and **Spliced / Exon & cDNA PCR (RT-PCR)**.
+  * **Primer Sets & Multi-Primer Reactions:** Every Primer Set supports 2 or more primers (multiplex/3-primer assays) and renders as its own gel lane (`simulate_simple_pcr`, `simulate_genotyping_pcr`, `simulate_spliced_pcr`); Simple PCR also offers a *Separate lane per primer pair* toggle, auto-groups Primer3 `[Set#N]` annotations (`extract_primer_sets_from_annotations()`), auto-reverse-complements downstream annotated primers when strand metadata is missing/all-`+`, and provides a one-click `RevComp` action.
+  * **Shared Splicing Engine (`models/splicing.py`):** `extract_spliced_isoforms()` splices introns per each multi-segment `mRNA`/`CDS`/`transcript`/`ORF`/`ncRNA` or UCSC/Ensembl multi-segment `Exon` annotation (`join(...)`), and subtracts overlapping `Intron` annotations (or intersects gapped single-segment `Exons`) on single-span `CDS`/`mRNA` annotations; RT-PCR supports both combined `mRNA / cDNA` and per-isoform lanes plus *Open Spliced...*.
+  * **Gel Adaptation & Layout:** `amplicons_to_gel_lanes()` deduplicates identical amplicons per lane and flags distinct co-migrating products within `comigration_rel_tol` (default 5%) with `(Nx)` labels and detailed tooltips. Left panel uses a 2-tab **Setup / Parameters** layout with a compact Primer Set selector bar and consolidated `Import` menu.
 * **Sanger Trace Viewer (`ui_qt/trace_window.py`, `controllers/trace_controller.py`, `io/trace_io.py`, `variant_caller.py`):**
   * Parses binary ABIF (`.ab1`/`.abi`) and Staden SCF (v2/v3), renders 4-channel chromatograms with Phred quality bars, supports interactive IUPAC base-call editing, quality end-trimming, reverse-complement, variant calling, and SCF v3 export.
   * Supports Wayland-safe drag-and-drop (`load_trace_path()`) to replace the active chromatogram in place when a `.ab1`/`.abi`/`.scf` file is dropped onto the Trace Viewer, tracks unsaved base edits/trims with a `*` title indicator, and prompts via `_confirm_discard_changes()` before replacing the trace or closing (`closeEvent`) when dirty.
-* **Regression Tests:** `tests/test_phase2.py`, `tests/test_phase7_plasmid_map_v90.py`, `tests/test_phase7_restriction_selector_v89.py`, `tests/test_phase8_gel_and_digest_v102.py`, `tests/test_phase8_digest_compare_v103.py`, `tests/test_phase6_qt_trace_parity_v77.py`, `tests/test_drag_and_drop.py`.
+* **Regression Tests:** `tests/test_phase2.py`, `tests/test_phase7_plasmid_map_v90.py`, `tests/test_phase7_restriction_selector_v89.py`, `tests/test_phase8_gel_and_digest_v102.py`, `tests/test_phase8_digest_compare_v103.py`, `tests/test_phase6_qt_trace_parity_v77.py`, `tests/test_drag_and_drop.py`, `tests/test_pcr_engine.py`, `tests/test_pcr_ui.py`.
 
 ---
 
@@ -46,6 +51,9 @@ This document defines the **current and expected behaviors**, invariants, and ed
   * All local CLI and remote REST plugins inherit `BaseToolPlugin` (or `BaseLocalTool`) and are registered in `create_default_tool_registry()` (`tools/__init__.py`).
   * Subprocesses run via `run_cancellable_subprocess()` with `shell=False`, concurrent stdout/stderr draining, `threading.Event` cancellation, and `CREATE_NO_WINDOW` on Windows.
   * Tool dialogs run jobs in background `QThread` workers so the Qt UI remains responsive and cancellable.
+* **Primer3 (`tools/primer3_tool.py`, `tools/primer3_config.py`, `ui_qt/primer3_dialog.py`):**
+  * Stores `targets`, `excluded_regions`, and `included_regions` as 1-based inclusive `(start, end)` tuples consistently across `QtPrimer3MainTab` and `Primer3Config`, serializing them as integer interval lists (`[[start, len], ...]`) for `primer3-py` and Boulder-IO strings for `primer3_core` so `SEQUENCE_TARGET` primers flank the target region.
+  * `_QtReadOnlySequenceSelector` supports `Shift+Click` range selection and computes exact stacked-annotation row heights in `_sync_scrollbars()` so all annotation tracks on the last sequence row scroll fully into view.
 * **ViennaRNA (`tools/vienna_rna.py`, `ui_qt/rna_fold_dialog.py`):**
   * **Binary Discovery:** Checks `preferences.tool_paths["viennarna"]` (accepting either the ViennaRNA install/`bin` folder or any ViennaRNA executable and resolving sibling binaries automatically), then `pybioedit/bin`, `PATH`, and OS defaults (including `C:\Program Files (x86)\ViennaRNA Package` and `C:\Program Files\ViennaRNA Package` on Windows).
   * **Unaltered DNA/RNA Input:** `sanitize_rna_sequence()` preserves both `T` and `U` bases without converting `T -> U`, allowing users to fold either RNA or DNA (with DNA parameter files).
@@ -59,7 +67,7 @@ This document defines the **current and expected behaviors**, invariants, and ed
   * **NCBI BLAST Import:** Displays a `Subj Len` column (`<Hit_len>`) in the results table, and automatically fetches a flanked `seq_start`..`seq_stop` subregion (±5 kb) for subjects exceeding 250 kb so retrieval does not hang on chromosome-scale GenBank records.
   * NCBI Gene imports resolve Gene IDs via ELink/EFetch into RefSeq/GenBank nucleotide records.
   * UCSC imports filter continuous per-base tracks (`phastCons*`, `phyloP*`, `multiz*`, `.bigWig`, `.wig`, `bedGraph`) and support per-track score range filtering and UCSC/Uniform color modes.
-* **Regression Tests:** `tests/test_phase3.py`, `tests/test_vienna_rna.py`, `tests/test_phase8_primer3_stats_v110.py`, `tests/test_phase8_milestone_a_aligners_v115.py`, `tests/test_ucsc_import_features.py`, `tests/test_connector_ensembl_uniprot.py`, `tests/test_connector_entrez_addgene.py`, `tests/test_connector_ncbi_gene_and_firefox.py`.
+* **Regression Tests:** `tests/test_phase3.py`, `tests/test_phase3_primer3_dialog.py`, `tests/test_phase6_qt_primer3_features_v83.py`, `tests/test_vienna_rna.py`, `tests/test_phase8_primer3_stats_v110.py`, `tests/test_phase8_milestone_a_aligners_v115.py`, `tests/test_ucsc_import_features.py`, `tests/test_connector_ensembl_uniprot.py`, `tests/test_connector_entrez_addgene.py`, `tests/test_connector_ncbi_gene_and_firefox.py`.
 
 ---
 

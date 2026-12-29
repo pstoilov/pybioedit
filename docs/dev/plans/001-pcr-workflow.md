@@ -1,6 +1,6 @@
 # Plan 001: Virtual PCR Workflow & Gel Simulation
 
-* **Status:** `Approved`
+* **Status:** `Implemented`
 * **Linked GitHub Issue:** _TBD (create Epic using Feature Proposal template)_
 * **Target Release:** `v1.3.0` (1st feature to implement; Plan `003` Cre/FRT will follow and feed alleles directly into this workflow)
 * **Depends On / Synergizes With:** `models/gel.py`, `ui_qt/gel_canvas.py`, `tools/primer3_tool.py`, and Plan `003` (Cre/FRT alleles)
@@ -120,4 +120,4 @@ class PcrAmplicon:
 - [x] **M1 — Resolve Decisions D1–D4** and finalize data-model contracts in this plan.
 - [x] **M2 — Core Pure-Python PCR Engine (`src/pybioedit/models/pcr.py`)** + comprehensive unit tests (`tests/test_pcr_engine.py`) covering Simple, Nested, Genotyping (`Sample × Primer Set` + deduplication + co-migration flagging), Overlap/SOE, Spliced Exon (Case A + cDNA collection), 5' tails, and circular wrap-around.
 - [x] **M3 — Virtual PCR Window (`src/pybioedit/ui_qt/pcr_window.py`)** reusing `QtGelCanvas`, wired into `QtMainWindow` (`Tools -> Virtual PCR...`) and Sequence/Plasmid views, with open-window template & primer pickers, genotyping presets (including NTC), and "Open Amplicon in PyBioEdit".
-- [ ] **M4 — UX Review & Docs Promotion:** Evaluate single-window ergonomics (pivot to wizard if overloaded), update `BEHAVIOR_SPEC.md`, `USER_MANUAL.md`, `CHANGELOG.md`, `MODULE_INDEX.md`, and mark this plan `Implemented`.
+- [x] **M4 — UX Review & Docs Promotion:** Evaluated single-window ergonomics and decluttered the left pane into a 2-tab **Setup / Parameters** layout with a compact Primer Set bar and consolidated `Import` menu; extracted `extract_spliced_isoforms()` into shared `models/splicing.py`; updated `BEHAVIOR_SPEC.md`, `USER_MANUAL.md`, `CHANGELOG.md`, `PROJECT_STATE.md`, `SESSION_LOG.md`, and `MODULE_INDEX.md`; marked this plan `Implemented`.

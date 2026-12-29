@@ -8,7 +8,7 @@
 
 | Plan | Title | Status | Linked Issue | Planned Order |
 | :--- | :--- | :--- | :--- | :---: |
-| [`001-pcr-workflow.md`](001-pcr-workflow.md) | Virtual PCR Workflow & Gel Simulation | `Approved` | _TBD_ | **1st** (shared amplicon/splicing/gel engine) |
+| [`001-pcr-workflow.md`](001-pcr-workflow.md) | Virtual PCR Workflow & Gel Simulation | `Implemented` | _TBD_ | **1st** (shipped on `main`; shared `models/pcr.py` + `models/splicing.py`) |
 | [`003-cre-frt-recombination.md`](003-cre-frt-recombination.md) | Cre/FRT Site-Specific Recombination | `Draft` | _TBD_ | **2nd** (feeds WT/Floxed/KO alleles into PCR) |
 | [`002-cloning-projects.md`](002-cloning-projects.md) | Cloning Project Planning, Simulation & Verification | `Draft` | _TBD_ | **3rd** (builds on PCR, digest, & trace tools) |
 

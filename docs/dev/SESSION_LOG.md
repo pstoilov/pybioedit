@@ -15,6 +15,26 @@ Reverse-chronological engineering log capturing major changes, bug root causes, 
 ```
 
 ---
+## 2026-12-28 — Plan 001 M4 Completion (Virtual PCR UX, Shared Splicing, Selection & Primer3 Fixes)
+* **Goal:** Complete Plan 001 Milestone M4 review fixes (Simple PCR multi-lane sets, multi-primer sets, RT-PCR intron splicing, decluttered UI), fix Main Window & Primer3 `Shift+Click` selection and `SEQUENCE_TARGET` flanking, and mark Plan 001 `Implemented`.
+* **Changes / Patches:**
+  * Extracted pure-Python `extract_spliced_isoforms()`, `is_transcript_annotation()`, and `resolve_spliced_segments()` into reusable `src/pybioedit/models/splicing.py` (re-exported from `models/__init__.py` and `models/pcr.py`), supporting multi-segment `mRNA`/`CDS`/`transcript`/`ORF`/`ncRNA`, UCSC/Ensembl multi-segment `Exon` blocks, and single-span `CDS`/`mRNA` with `Intron` subtraction or gapped `Exon` intersection.
+  * Updated `src/pybioedit/io/alignment_io.py` (`mRNA`/`transcript` categories, preserved `qualifiers`, case-insensitive `complement(`) and `src/pybioedit/io/registry.py` (skip SnapGene `<Segment type="gap"/>` intron connectors).
+  * Added `simulate_simple_pcr()` and `extract_primer_sets_from_annotations()` in `src/pybioedit/models/pcr.py` (separate lanes per Primer Set/pair, 2+ primers per set, automatic reverse-complement of downstream annotated primers when strand metadata is missing/all-`+`, and clean isoform naming).
+  * Decluttered `src/pybioedit/ui_qt/pcr_window.py` (Option C): 2-tab **Setup / Parameters** left panel with live parameter summary and **Reset Defaults**, compact single-row Primer Set combo bar (`Set: [...] + Rename -`), consolidated `Import` menu + `RevComp` button, vertical `QSplitter`s on Overlap/Spliced pages, and RT-PCR controls (*Include gDNA lane*, *Separate lane per isoform*, *Open Spliced...*).
+  * Fixed `Shift+Click` selection in `src/pybioedit/ui_qt/alignment_canvas.py`, `controllers/alignment_controller.py`, `ui_qt/main_window.py`, and `ui_qt/primer3_dialog.py`.
+  * Fixed `SEQUENCE_TARGET` / `SEQUENCE_EXCLUDED_REGION` / `SEQUENCE_INCLUDED_REGION` coordinate convention in `ui_qt/primer3_dialog.py` and `primer3-py` interval list serialization in `tools/primer3_tool.py`, plus exact stacked-annotation scrollbar heights in `_QtReadOnlySequenceSelector._sync_scrollbars()`.
+  * Updated `docs/dev/plans/001-pcr-workflow.md` (`Implemented`), `docs/dev/plans/README.md`, `docs/dev/BEHAVIOR_SPEC.md`, `docs/USER_MANUAL.md`, `CHANGELOG.md`, `docs/dev/PROJECT_STATE.md`, and `docs/dev/MODULE_INDEX.md`.
+* **Bugs & Root Causes:**
+  * **Main window `Shift+Click` selecting extra rows & shifting columns:** `alignment_canvas.py` assigned `block_selection = (anchor[0], anchor[1], row, col)` instead of `(r0, r1, c0, c1)`, swapping `c0` with `r1`. Fixed tuple order, restricted cell highlight/copy/connector export to rows with `c0 < len(rec.seq)` while preserving gaps.
+  * **Primer3 designing primers inside `SEQUENCE_TARGET` & failing on multiple exclusions:** `QtPrimer3MainTab._add_span()` stored `(start, length)` while `Primer3Config` expected 1-based `(start, end)` (e.g., `377..708` became `(377, 332)` → clamped to 1-bp target `376,1`), and `primer3_tool.py` passed Boulder strings to `primer3-py` instead of integer interval lists.
+  * **Primer3 last-row annotations clipped to 1 lane:** `_QtReadOnlySequenceSelector._sync_scrollbars()` assumed at most 1 annotation lane per line; replaced with exact `_line_height()` backward walk from the last wrapped line.
+  * **RT-PCR skipping UCSC/Ensembl/SnapGene/intron-annotated isoforms:** `extract_spliced_isoforms()` previously only checked `{"mrna", "transcript", "cds"}`, missing UCSC/Ensembl multi-segment `Exon` tracks, single-span `CDS`/`mRNA` with `Intron` features, and SnapGene `type="gap"` segments.
+* **Verification:** `270 passed, 1 skipped` in `.venv` pytest suite; `scripts/generate_module_index.py --check` passed.
+* **Open Follow-Ups:**
+  * Refine Decisions D1–D4 in Plan 003 (`docs/dev/plans/003-cre-frt-recombination.md`) and begin M2 (`models/recombination.py`).
+  * Optionally open GitHub Epic tracking issues for Plans `003` and `002`.
+
 ## 2026-12-23 — Firefox AMO Fix, Connector Protein/BLAST Fix, PM Workflow & Plan 001 Approval
 * **Goal:** Clear Firefox AMO manifest warnings, fix false nucleic-acid warnings on NCBI Protein BLAST, establish GitHub Issues + `docs/dev/plans/` workflow, and finalize Plan 001 (Virtual PCR).
 * **Changes / Patches:**

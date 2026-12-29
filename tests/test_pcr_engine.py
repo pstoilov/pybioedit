@@ -6,12 +6,15 @@ import ast
 import unittest
 from pathlib import Path
 
+from pybioedit.io.alignment_io import parse_genbank
+from pybioedit.io.registry import parse_snapgene_bytes
 from pybioedit.models.pcr import (
     Primer,
     PrimerSet,
     amplicons_to_gel_lanes,
     build_standard_genotyping_samples,
     deduplicate_amplicons,
+    extract_primer_sets_from_annotations,
     extract_primers_from_annotations,
     extract_spliced_isoforms,
     primer_from_record,
@@ -20,22 +23,27 @@ from pybioedit.models.pcr import (
     simulate_nested_pcr,
     simulate_overlap_pcr,
     simulate_pcr_reaction,
+    simulate_simple_pcr,
     simulate_spliced_pcr,
     stitch_overlapping_templates,
 )
 from pybioedit.models.sequence import SequenceAnnotation, SequenceRecord
+from pybioedit.models.splicing import extract_spliced_isoforms as extract_spliced_from_common
 
 
 class TestPcrEngine(unittest.TestCase):
-    def test_pcr_module_has_zero_qt_imports(self) -> None:
-        pcr_path = Path(__file__).resolve().parents[1] / "src" / "pybioedit" / "models" / "pcr.py"
-        tree = ast.parse(pcr_path.read_text(encoding="utf-8"), filename=str(pcr_path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    self.assertFalse(alias.name.startswith(("PySide6", "PyQt6", "PyQt5")))
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                self.assertFalse(node.module.startswith(("PySide6", "PyQt6", "PyQt5")))
+    def test_pcr_and_splicing_modules_have_zero_qt_imports(self) -> None:
+        self.assertIs(extract_spliced_isoforms, extract_spliced_from_common)
+        models_dir = Path(__file__).resolve().parents[1] / "src" / "pybioedit" / "models"
+        for fname in ("pcr.py", "splicing.py"):
+            mod_path = models_dir / fname
+            tree = ast.parse(mod_path.read_text(encoding="utf-8"), filename=str(mod_path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        self.assertFalse(alias.name.startswith(("PySide6", "PyQt6", "PyQt5")))
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    self.assertFalse(node.module.startswith(("PySide6", "PyQt6", "PyQt5")))
 
     def test_simple_pcr_with_5prime_tail_iupac_and_annotation_shift(self) -> None:
         left = "GCTAGCTAGCTA"
@@ -265,6 +273,243 @@ class TestPcrEngine(unittest.TestCase):
         p = primer_from_record(SequenceRecord.from_str("P_win", "atg-cta-gct-gat-cga-tgc-ta"))
         self.assertEqual(p.name, "P_win")
         self.assertEqual(p.sequence, "ATGCTAGCTGATCGATGCTA")
+
+    def test_simple_pcr_separate_lanes_for_primer_sets_and_pairs_plus_3primer_multiplex(self) -> None:
+        f1 = "ATGCTAGCTGATCGATGCTA"
+        r1 = "CCTGAAGGTTCCAGTGGATC"
+        f2 = "GGAATTCCAGTCGATCCGTA"
+        r2 = "TTGCAAGGCTTAGCCTGGAC"
+        r3 = "CGTACGTTAGCCGTAAGCTT"
+
+        seq = (
+            f1
+            + ("A" * 60)
+            + r1
+            + ("C" * 30)
+            + r3
+            + ("G" * 50)
+            + f2
+            + ("T" * 120)
+            + r2
+        )
+        tpl = SequenceRecord.from_str(
+            "PlasmidX",
+            seq,
+            annotations=[
+                SequenceAnnotation(
+                    label="PlasmidX_P1_F", start=1, end=20, category="Primer site", strand="+", notes="[Set#1]"
+                ),
+                SequenceAnnotation(
+                    label="PlasmidX_P1_R", start=81, end=100, category="Primer site", strand="-", notes="[Set#1]"
+                ),
+                SequenceAnnotation(
+                    label="PlasmidX_P2_F", start=201, end=220, category="Primer site", strand="+", notes="[Set#2]"
+                ),
+                SequenceAnnotation(
+                    label="PlasmidX_P2_R", start=341, end=360, category="Primer site", strand="-", notes="[Set#2]"
+                ),
+            ],
+        )
+
+        # Auto-grouped Primer3 sets produce separate lanes on the same template
+        ann_sets = extract_primer_sets_from_annotations(tpl)
+        self.assertEqual([ps.name for ps in ann_sets], ["Set 1", "Set 2"])
+        self.assertEqual([len(ps.primers) for ps in ann_sets], [2, 2])
+
+        lane_specs = simulate_simple_pcr(tpl, ann_sets)
+        lanes = amplicons_to_gel_lanes(lane_specs)
+        self.assertEqual([l.name for l in lanes[1:]], ["Set 1", "Set 2"])
+        self.assertEqual([l.group_label for l in lanes[1:]], ["PlasmidX", "PlasmidX"])
+        self.assertEqual([b.size for b in lanes[1].bands], [100])
+        self.assertEqual([b.size for b in lanes[2].bands], [160])
+
+        # 3-primer multiplex set stays together in one lane by default
+        multi_set = PrimerSet(
+            "3-Primer Mix",
+            (Primer("F1", f1), Primer("R1", reverse_complement(r1)), Primer("R3", reverse_complement(r3))),
+        )
+        multi_specs = simulate_simple_pcr(tpl, [multi_set], split_pairs=False)
+        multi_lanes = amplicons_to_gel_lanes(multi_specs)
+        self.assertEqual(len(multi_lanes), 2)  # Ladder + 1 multiplex lane
+        self.assertEqual(sorted(int(b.size) for b in multi_lanes[1].bands), [100, 150])
+
+        # split_pairs=True puts distinct (fwd, rev) pairs in separate lanes
+        split_specs = simulate_simple_pcr(tpl, [multi_set], split_pairs=True)
+        split_lanes = amplicons_to_gel_lanes(split_specs)
+        self.assertEqual([l.name for l in split_lanes[1:]], ["F1 / R3", "F1 / R1"])
+        self.assertEqual([int(split_lanes[1].bands[0].size), int(split_lanes[2].bands[0].size)], [150, 100])
+
+    def test_rt_pcr_splices_introns_per_cds_mrna_ucsc_genbank_intron_and_snapgene(self) -> None:
+        ex1 = "ATGCTAGCTGATCGATGCTA" + ("A" * 20)
+        in1 = "G" * 150
+        ex2 = "C" * 50
+        in2 = "T" * 150
+        ex3 = ("A" * 20) + "CCTGAAGGTTCCAGTGGATC"
+        genomic_seq = ex1 + in1 + ex2 + in2 + ex3  # 430 bp total
+        pset = PrimerSet("RT", (Primer("F", ex1[:20]), Primer("R", reverse_complement(ex3[-20:]))))
+
+        # 1. UCSC / Ensembl style multi-segment category="Exon" annotations
+        ucsc_rec = SequenceRecord.from_str(
+            "UCSC_Gene",
+            genomic_seq,
+            annotations=[
+                SequenceAnnotation(
+                    label="NM_long",
+                    name="NM_long",
+                    category="Exon",
+                    strand="+",
+                    segments=[(1, 40), (191, 240), (391, 430)],
+                    source_track="ncbiRefSeq",
+                ),
+                SequenceAnnotation(
+                    label="NM_short",
+                    name="NM_short",
+                    category="Exon",
+                    strand="+",
+                    segments=[(1, 40), (391, 430)],
+                    source_track="ncbiRefSeq",
+                ),
+            ],
+        )
+        ucsc_isos = extract_spliced_isoforms(ucsc_rec)
+        self.assertEqual([(i.name, len(i)) for i in ucsc_isos], [("NM_long", 130), ("NM_short", 80)])
+        ucsc_res = simulate_spliced_pcr(pset, genomic_record=ucsc_rec, separate_isoform_lanes=True)
+        self.assertEqual(list(ucsc_res.keys()), ["gDNA", "NM_long", "NM_short"])
+        self.assertEqual([a.length for a in ucsc_res["gDNA"]], [430])
+        self.assertEqual([a.length for a in ucsc_res["NM_long"]], [130])
+        self.assertEqual([a.length for a in ucsc_res["NM_short"]], [80])
+
+        # 2. Single-span CDS + explicit Intron annotations
+        intron_rec = SequenceRecord.from_str(
+            "Intron_Annotated",
+            genomic_seq,
+            annotations=[
+                SequenceAnnotation(label="Gene_CDS", category="CDS", strand="+", start=1, end=430),
+                SequenceAnnotation(label="Intron1", category="Intron", strand="+", start=41, end=190),
+                SequenceAnnotation(label="Intron2", category="Intron", strand="+", start=241, end=390),
+            ],
+        )
+        intron_isos = extract_spliced_isoforms(intron_rec)
+        self.assertEqual([(i.name, len(i)) for i in intron_isos], [("Gene_CDS", 130)])
+        intron_res = simulate_spliced_pcr(pset, genomic_record=intron_rec)
+        self.assertEqual([a.length for a in intron_res["gDNA"]], [430])
+        self.assertEqual([a.length for a in intron_res["mRNA / cDNA"]], [130])
+
+        # 3. Single-span mRNA + separated single-segment Exon annotations
+        exon_gap_rec = SequenceRecord.from_str(
+            "Exon_Annotated",
+            genomic_seq,
+            annotations=[
+                SequenceAnnotation(label="Gene_mRNA", category="mRNA", strand="+", start=1, end=430),
+                SequenceAnnotation(label="Exon1", category="Exon", strand="+", start=1, end=40),
+                SequenceAnnotation(label="Exon2", category="Exon", strand="+", start=191, end=240),
+                SequenceAnnotation(label="Exon3", category="Exon", strand="+", start=391, end=430),
+            ],
+        )
+        exon_gap_isos = extract_spliced_isoforms(exon_gap_rec)
+        self.assertEqual([(i.name, len(i)) for i in exon_gap_isos], [("Gene_mRNA", 130)])
+
+        # 4. GenBank with mRNA + CDS sharing /gene + /standard_name + /transcript_id
+        gb_text = (
+            "LOCUS       NG_MSI1                  430 bp    DNA     linear   PRI 28-DEC-2026\n"
+            "DEFINITION  Test genomic gene.\n"
+            "FEATURES             Location/Qualifiers\n"
+            "     mRNA            join(1..40,191..240,391..430)\n"
+            '                     /gene="MSI1"\n'
+            '                     /standard_name="MSI1_variant_1"\n'
+            '                     /transcript_id="NM_001.1"\n'
+            "     CDS             join(1..40,391..430)\n"
+            '                     /gene="MSI1"\n'
+            '                     /protein_id="NP_002.1"\n'
+            f"ORIGIN\n        1 {genomic_seq.lower()}\n//\n"
+        )
+        gb_rec = parse_genbank(gb_text)[0]
+        gb_isos = extract_spliced_isoforms(gb_rec)
+        self.assertEqual(
+            [(i.name, len(i)) for i in gb_isos],
+            [("MSI1 (NM_001.1)", 130), ("MSI1 (NP_002.1)", 80)],
+        )
+        gb_res = simulate_spliced_pcr(pset, genomic_record=gb_rec, include_gdna=False)
+        self.assertNotIn("gDNA", gb_res)
+        self.assertEqual([a.length for a in gb_res["mRNA / cDNA"]], [130, 80])
+
+        # 5. SnapGene binary packet with type="gap" intron segments skipped
+        import struct
+
+        xml = (
+            b'<Features nextValidID="2">'
+            b'<Feature name="SplicedCDS" type="CDS" directionality="1">'
+            b'<Segment range="1-40" color="#1565c0" type="standard"/>'
+            b'<Segment range="41-190" color="#cccccc" type="gap"/>'
+            b'<Segment range="191-240" color="#1565c0" type="standard"/>'
+            b'<Segment range="241-390" color="#cccccc" type="gap"/>'
+            b'<Segment range="391-430" color="#1565c0" type="standard"/>'
+            b"</Feature></Features>"
+        )
+        cookie = b"SnapGene" + struct.pack(">HHH", 1, 15, 2)
+        dna_pkt = bytes([0x02]) + genomic_seq.encode("ascii")
+        raw_dna = (
+            b"\x09" + struct.pack(">I", len(cookie)) + cookie
+            + b"\x00" + struct.pack(">I", len(dna_pkt)) + dna_pkt
+            + b"\x0a" + struct.pack(">I", len(xml)) + xml
+        )
+        sg_rec = parse_snapgene_bytes(raw_dna, fallback_name="SG_Gene")[0]
+        sg_isos = extract_spliced_isoforms(sg_rec)
+        self.assertEqual([(i.name, len(i)) for i in sg_isos], [("SplicedCDS", 130)])
+
+    def test_annotated_primers_reverse_complement_downstream_when_strand_missing_or_plus(self) -> None:
+        ex1 = "ATGCTAGCTGATCGATGCTA" + ("A" * 20)
+        in1 = "G" * 150
+        ex2 = "C" * 50
+        in2 = "T" * 150
+        ex3 = ("A" * 20) + "CCTGAAGGTTCCAGTGGATC"
+        genomic_seq = ex1 + in1 + ex2 + in2 + ex3  # 430 bp
+
+        # Case 1: Both annotated primers left on default '+' strand (e.g., manual Add Feature)
+        g_plus = SequenceRecord.from_str(
+            "G_DefaultPlus",
+            genomic_seq,
+            annotations=[
+                SequenceAnnotation(
+                    label="Iso1",
+                    category="mRNA",
+                    strand="+",
+                    segments=[(1, 40), (191, 240), (391, 430)],
+                ),
+                SequenceAnnotation(label="Ex1_P", category="Primer", strand="+", start=1, end=20),
+                SequenceAnnotation(label="Ex3_P", category="Primer", strand="+", start=411, end=430),
+            ],
+        )
+        psets = extract_primer_sets_from_annotations(g_plus)
+        self.assertEqual(len(psets), 1)
+        self.assertEqual(psets[0].primers[0].sequence, ex1[:20])
+        self.assertEqual(psets[0].primers[1].sequence, reverse_complement(ex3[-20:]))
+
+        res = simulate_spliced_pcr(psets[0], genomic_record=g_plus)
+        self.assertEqual([a.length for a in res["gDNA"]], [430])
+        self.assertEqual([a.length for a in res["mRNA / cDNA"]], [130])
+
+        # Case 2: 3-primer annotated set where reverse primer is named *_R with unstranded '*'
+        f_mid = "GGAATTCCAGTCGATCCGTA"
+        g_3p = SequenceRecord.from_str(
+            "G_3Primer",
+            ex1 + in1 + f_mid + ("C" * 30) + in2 + ex3,
+            annotations=[
+                SequenceAnnotation(
+                    label="Iso_RevStrand",
+                    category="CDS",
+                    strand="-",
+                    segments=[(1, 40), (191, 240), (391, 430)],
+                ),
+                SequenceAnnotation(label="Ex1_F", category="Primer", strand=None, start=1, end=20),
+                SequenceAnnotation(label="Ex2_F", category="Primer", strand=None, start=191, end=210),
+                SequenceAnnotation(label="Ex3_R", category="Primer", strand=None, start=411, end=430),
+            ],
+        )
+        psets_3 = extract_primer_sets_from_annotations(g_3p)
+        self.assertEqual(psets_3[0].primers[2].sequence, reverse_complement(ex3[-20:]))
+        res_3 = simulate_spliced_pcr(psets_3[0], genomic_record=g_3p)
+        self.assertEqual(sorted(a.length for a in res_3["mRNA / cDNA"]), [90, 130])
 
 
 if __name__ == "__main__":
